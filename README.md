@@ -38,17 +38,19 @@ layer = RankQKVRosa(128, 8)
 ```
 
 The native paired backward stops following a match once no rival
-can catch it after two flips. With iid uniform keys the expected
+can catch it after two flips. It accounts for V edits at their true
+addresses before shortening competition among keys with identical
+payloads. With iid uniform keys the expected
 bit-score cost is now near-linear at fixed width even for queries
 chosen after seeing the keys, in the growing-word model. The
 repetitive-key worst case remains cubic at fixed width.
 
 Against the previous sparse erasure kernel the geometric mean speedup
-across 24 independent random configurations was 1.03× on one CPU
-thread and 2.01× with up to eight (20 of 24 faster). A shifted copy
-of random keys at 8 bits and length 512 ran 175× faster on one thread.
-The 240-step 8-bit and 4-bit copy tasks sped up 1.33× and 2.16× with
-up to eight threads. Three short retrieval tasks slowed down.
+across 24 independent random configurations was 1.01× on one CPU
+thread and 1.83× with up to eight (20 of 24 faster). A shifted copy
+of random keys at 8 bits and length 512 ran 215× faster on one thread.
+The 240-step 8-bit and 4-bit copy tasks sped up 1.29× and 2.14× with
+up to eight threads. Three short retrieval tasks and periodic copy slowed down.
 Set `ROSA_NUM_THREADS=1` to restrict native work to one thread.
 By default the limit follows `OMP_NUM_THREADS` if set, otherwise eight.
 

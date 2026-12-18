@@ -176,6 +176,12 @@ can repair multiple ends, so the highest priority is retained before
 scoring. Q/K–V interactions need only the old and new payloads. V–V
 responses vanish.
 
+When several long records read the same payload, the kernel first
+contracts interactions between V bits and the **actual** single-edit
+routes. It can then [shorten competition between identical values](winner-horizon.md#which-terms-need-the-physical-address)
+without losing any physical V partner. This can require a second
+baseline deletion map while eliminating many anchor maps.
+
 The public counter keys remain stable. `stars` now counts erasure maps,
 `single_visits` counts distinct candidate ends inspected, and
 `double_visits` counts proposed two-repair records before reduction.

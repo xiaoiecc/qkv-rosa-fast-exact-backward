@@ -8,12 +8,14 @@ lengths differ. This observation lets us bound the computation by the
 strongest **other** endpoint, including endpoints that only become
 competitive after changes. It applies to both the first-order call and
 the complete mixed finite-difference product. No pair sampling or slope
-is involved. Forward lengths and the public cache are unchanged.
+is involved. The paired sweep also separates address-sensitive V edits from pairs
+that only need the selected value. Forward lengths and the public
+cache are unchanged.
 
 On a shifted copy of random keys at 8 bits and length 512, this took the
-single-thread rank backward from 1371 ms to 7.82 ms. On independent
+single-thread rank backward from 1335 ms to 6.20 ms. On independent
 random QKV it had little effect on single-thread speed. Parallelism was
-responsible for most of the 2.01× geometric mean speedup on that grid.
+responsible for most of the 1.83× geometric mean speedup on that grid.
 Constant inputs still have persistent ties. The complete data below
 include slowdowns.
 
@@ -171,6 +173,95 @@ caps the lookup width at 30. The asymptotic statement assumes growing
 packing and table widths, and makes no claim beyond those limits for
 the compiled binary.
 
+## Which terms need the physical address?
+
+Write $e(S)$ for the winning key end after edits $S$ of Q or K,
+$\phi(r)=g_t^\top v_{r+1}$ for its row score (with the null value
+handled separately), and $A_j(r)$ for the score change from flipping
+V bit $j$ while reading end $r$. The latter vanishes unless $j$ belongs
+to payload $r+1$. Then for route bits $i,l$ and a V bit $j$,
+
+$$
+H_{ij}=A_j(e(\{i\}))-A_j(e(\varnothing)),
+$$
+
+$$
+H_{il}=\phi(e(\{i,l\}))-\phi(e(\{i\}))-\phi(e(\{l\}))+\phi(e(\varnothing)).
+$$
+
+Two V flips have zero mixed difference because payload scores are
+affine in V. Consequently all address-sensitive terms can be contracted
+using the **single-edit** routes. Even two identical payloads at different
+locations have different physical V bits. The first equation must use
+their original addresses. The second equation only needs their values.
+The same separation works with the optional route penalty since equal
+payload vectors also incur equal penalties.
+
+This gives a second exact reduction *after* the endpoint certificate.
+Let $d$ be one plus the largest length among surviving exact, restoration,
+one-repair or two-repair records whose payload bits differ from the
+unedited winner's bits (maximum zero if the set is empty). These records
+cover every possible positive winner and edits can only shorten their
+represented prefixes. For any route edit set:
+
+* If no prefix reaches $d$, clipping every record at $d$ or deeper
+  changes nothing.
+* Otherwise at least one prefix still reaches $d$ and every prefix
+  that can do so reads the same payload. The score is unchanged even
+  if recency selects a different end.
+
+The C++ sweep uses this reduction when $d+1$ is shorter than its current
+baseline. It first contracts the V interactions above, then retains
+$d+1$ symbols for the original winner and $d$ for other ends. The extra
+symbol keeps the unedited winner stable. Clipping commutes with a
+symbol erasure because both take a minimum of lengths. Clipping can
+change recency order at equal lengths, so the maximum in each repair
+list and the baseline deletion map are recomputed before contraction.
+The shorter intervals may now discard entire groups of physical bits
+whose remaining route effects vanish. The second reduction preserves
+scores and counts, and makes no promise about unobserved route IDs.
+Where no shortening is possible the V terms are contracted when their
+group is visited. Both cases use the same erasure and product formulas.
+
+The additional work is linear in the record list, the matched symbols
+and their bit weights, with an $O(b)$ comparison per tested payload.
+It uses the existing buffers and leaves the time and space bounds above
+unchanged. With constant Q, K and V, at most six erasure maps are built
+per active row independent of its original length. This bound is on
+maps only. Enumerating and comparing the underlying endpoints can
+still be expensive.
+
+### Why a fixed depth fails on learned keys
+
+A separate [diagnostic](../research/check_fixed_depth.py) replays copy
+training and tests a counterfactual cutoff of eight symbols on the last
+three steps, with seeds 1401, 1501, 1502 and 1503. The [direct scan](../research/check_fixed_depth.cpp)
+checks the unedited winner, every single Q/K edit until a disagreement,
+then distinct Q/K pairs if all singles agree. To find disagreements it
+suffices to compare ends with at most two mismatching bits in the
+latest eight symbols. When fewer than two qualify the cutoff cannot
+change the winner. Training itself uses the exact kernel throughout.
+
+In the table each row of an input stream is counted once by its first
+type of disagreement. The final column is a subset of the pair-only
+column where some pair also changes the frozen row score by more than
+$10^{-12}$. In those cases the single and unedited addresses agree, so
+the score change is exactly the error in that mixed coefficient. This
+is a post hoc diagnostic of how much endpoint identity matters. The
+implementation uses exact payload-bit equality with no numerical cutoff.
+
+## Differences caused by an eight-symbol cap
+
+| Task | Rows | Two candidates | Base | Single | Pair only | Pair only with score change |
+|---|---:|---:|---:|---:|---:|---:|
+| copy_lm8 | 4320 | 1046 | 5 | 79 | 442 | 16 |
+| copy_lm4 | 8640 | 2219 | 25 | 140 | 1303 | 54 |
+
+[Per-seed counts](../research/results/horizon-fixed.csv) distinguish
+address disagreements from changes in the mixed score. Many addresses
+are equivalent after the last route edit, yet a blind depth cutoff
+would still change some coefficients.
+
 ## A scalar identity for the plane reverse pass
 
 Use the notation of the [plane recurrence](crossings.md#reverse-calculation)
@@ -266,108 +357,106 @@ algorithm. Wall times vary with system load. No CUDA comparison was run.
   Match lengths and nonzero interaction counts agree in all 16 blocks.
   Map counts are a measure of work, not a wall-time prediction.
 
-At equal thread limits, the new layer reached the copy loss threshold
-in fewer median steps but took longer than narrow Soft on both tasks.
-With parallel native execution both elapsed-time comparisons reversed.
 On the three timing seeds, mean final validation loss beat narrow Soft
 on five of seven tasks, with losses on context recall and periodic copy
-higher. The 42 comparisons with the old rank layer show preservation
-of the observed learning trajectory, without a new loss improvement
-over that layer.
+higher. The 42 comparisons with the old rank layer check preservation
+of the observed learning trajectory. The parallel timing column also
+includes the advantage of extra cores. For equal CPU thread limits see
+the one-thread columns and the separate threshold experiment.
 
 ## Single stream, milliseconds
 
 | Call | Input | T | b | Old | One | Up to eight | Old / one | Old / parallel |
 |---|---|---:|---:|---:|---:|---:|---:|---:|
-| rank | random | 128 | 1 | 4.749 | 4.847 | 2.134 | 0.98× | 2.23× |
-| rank | random | 128 | 2 | 4.312 | 4.382 | 1.981 | 0.98× | 2.18× |
-| rank | random | 128 | 4 | 3.629 | 3.118 | 2.337 | 1.16× | 1.55× |
-| rank | random | 128 | 8 | 0.715 | 0.750 | 0.818 | 0.95× | 0.87× |
-| rank | random | 128 | 12 | 0.342 | 0.434 | 0.378 | 0.79× | 0.91× |
-| rank | random | 128 | 16 | 0.367 | 0.350 | 0.383 | 1.05× | 0.96× |
-| rank | random | 128 | 32 | 0.796 | 0.681 | 0.674 | 1.17× | 1.18× |
-| rank | random | 128 | 64 | 2.554 | 2.388 | 1.470 | 1.07× | 1.74× |
-| rank | random | 1024 | 1 | 50.747 | 51.260 | 10.929 | 0.99× | 4.64× |
-| rank | random | 1024 | 2 | 47.018 | 44.885 | 9.354 | 1.05× | 5.03× |
-| rank | random | 1024 | 4 | 28.185 | 28.514 | 8.122 | 0.99× | 3.47× |
-| rank | random | 1024 | 8 | 16.400 | 17.647 | 8.525 | 0.93× | 1.92× |
-| rank | random | 1024 | 12 | 6.355 | 6.306 | 8.301 | 1.01× | 0.77× |
-| rank | random | 1024 | 16 | 3.276 | 2.685 | 3.022 | 1.22× | 1.08× |
-| rank | random | 1024 | 32 | 6.594 | 5.866 | 3.846 | 1.12× | 1.71× |
-| rank | random | 1024 | 64 | 21.152 | 20.862 | 10.154 | 1.01× | 2.08× |
-| rank | random | 4096 | 1 | 271.716 | 279.895 | 58.416 | 0.97× | 4.65× |
-| rank | random | 4096 | 2 | 235.310 | 240.281 | 51.265 | 0.98× | 4.59× |
-| rank | random | 4096 | 4 | 161.197 | 163.058 | 36.456 | 0.99× | 4.42× |
-| rank | random | 4096 | 8 | 99.132 | 93.776 | 29.164 | 1.06× | 3.40× |
-| rank | random | 4096 | 12 | 69.048 | 69.955 | 28.751 | 0.99× | 2.40× |
-| rank | random | 4096 | 16 | 22.700 | 21.072 | 20.069 | 1.08× | 1.13× |
-| rank | random | 4096 | 32 | 27.537 | 26.081 | 16.167 | 1.06× | 1.70× |
-| rank | random | 4096 | 64 | 94.722 | 82.444 | 42.700 | 1.15× | 2.22× |
-| product | random | 4096 | 1 | 276.869 | 278.267 | 56.558 | 0.99× | 4.90× |
-| product | random | 4096 | 2 | 258.895 | 239.940 | 50.263 | 1.08× | 5.15× |
-| product | random | 4096 | 4 | 154.142 | 158.219 | 35.220 | 0.97× | 4.38× |
-| product | random | 4096 | 8 | 84.102 | 84.401 | 27.131 | 1.00× | 3.10× |
-| product | random | 4096 | 12 | 60.248 | 55.527 | 18.636 | 1.09× | 3.23× |
-| product | random | 4096 | 16 | 8.285 | 9.195 | 6.966 | 0.90× | 1.19× |
-| product | random | 4096 | 32 | 2.241 | 3.139 | 4.034 | 0.71× | 0.56× |
-| product | random | 4096 | 64 | 3.277 | 4.164 | 3.377 | 0.79× | 0.97× |
-| first | random | 4096 | 1 | 8.722 | 9.633 | 2.724 | 0.91× | 3.20× |
-| first | random | 4096 | 2 | 7.501 | 7.171 | 2.594 | 1.05× | 2.89× |
-| first | random | 4096 | 4 | 4.503 | 5.180 | 2.518 | 0.87× | 1.79× |
-| first | random | 4096 | 8 | 3.502 | 4.507 | 2.503 | 0.78× | 1.40× |
-| first | random | 4096 | 12 | 2.547 | 2.291 | 2.866 | 1.11× | 0.89× |
-| first | random | 4096 | 16 | 0.928 | 1.073 | 1.012 | 0.87× | 0.92× |
-| first | random | 4096 | 32 | 0.731 | 0.681 | 0.759 | 1.07× | 0.96× |
-| first | random | 4096 | 64 | 2.261 | 1.749 | 2.368 | 1.29× | 0.95× |
-| rank | imperfect | 128 | 4 | 2.549 | 2.245 | 1.520 | 1.14× | 1.68× |
-| rank | imperfect | 128 | 8 | 1.674 | 1.054 | 0.920 | 1.59× | 1.82× |
-| rank | periodic | 128 | 4 | 47.908 | 43.376 | 22.973 | 1.10× | 2.09× |
-| rank | periodic | 128 | 8 | 32.030 | 31.918 | 29.812 | 1.00× | 1.07× |
-| rank | constant | 128 | 4 | 30.352 | 30.397 | 15.650 | 1.00× | 1.94× |
-| rank | constant | 128 | 8 | 29.226 | 33.883 | 37.194 | 0.86× | 0.79× |
-| rank | aligned | 128 | 4 | 31.352 | 2.022 | 1.257 | 15.50× | 24.94× |
-| rank | aligned | 128 | 8 | 25.158 | 1.019 | 0.919 | 24.70× | 27.38× |
-| rank | aligned | 256 | 4 | 205.776 | 4.080 | 1.971 | 50.43× | 104.39× |
-| rank | aligned | 256 | 8 | 195.636 | 2.372 | 2.679 | 82.47× | 73.02× |
-| rank | aligned | 512 | 4 | 1444.313 | 11.057 | 3.682 | 130.63× | 392.23× |
-| rank | aligned | 512 | 8 | 1370.949 | 7.815 | 4.030 | 175.43× | 340.18× |
-| rank | aligned | 1024 | 4 | — | 23.913 | 7.115 | — | — |
-| rank | aligned | 1024 | 8 | — | 15.341 | 6.960 | — | — |
-| rank | aligned | 2048 | 4 | — | 52.675 | 13.368 | — | — |
-| rank | aligned | 2048 | 8 | — | 32.254 | 10.637 | — | — |
-| rank | aligned | 4096 | 4 | — | 132.110 | 31.017 | — | — |
-| rank | aligned | 4096 | 8 | — | 75.658 | 23.355 | — | — |
-| rank | aligned | 8192 | 4 | — | 390.419 | 80.524 | — | — |
-| rank | aligned | 8192 | 8 | — | 198.873 | 56.137 | — | — |
-| rank | aligned | 16384 | 4 | — | 821.693 | 185.575 | — | — |
-| rank | aligned | 16384 | 8 | — | 486.225 | 319.586 | — | — |
-| first | aligned | 128 | 4 | 0.514 | 0.151 | 0.101 | 3.40× | 5.06× |
-| first | aligned | 128 | 8 | 0.324 | 0.094 | 0.099 | 3.43× | 3.26× |
-| first | aligned | 256 | 4 | 1.735 | 0.245 | 0.202 | 7.08× | 8.58× |
-| first | aligned | 256 | 8 | 1.458 | 0.196 | 0.175 | 7.44× | 8.32× |
-| first | aligned | 512 | 4 | 6.139 | 0.493 | 0.425 | 12.44× | 14.43× |
-| first | aligned | 512 | 8 | 5.658 | 0.415 | 0.327 | 13.64× | 17.28× |
-| first | aligned | 1024 | 4 | 20.672 | 0.974 | 0.740 | 21.22× | 27.93× |
-| first | aligned | 1024 | 8 | 21.442 | 0.906 | 1.056 | 23.67× | 20.30× |
-| first | aligned | 2048 | 4 | 83.142 | 1.942 | 1.174 | 42.80× | 70.84× |
-| first | aligned | 2048 | 8 | 83.665 | 1.619 | 1.676 | 51.67× | 49.91× |
-| first | aligned | 4096 | 4 | 337.279 | 4.321 | 2.487 | 78.05× | 135.62× |
-| first | aligned | 4096 | 8 | 341.124 | 3.882 | 2.108 | 87.88× | 161.81× |
-| first | aligned | 8192 | 4 | — | 9.894 | 4.480 | — | — |
-| first | aligned | 8192 | 8 | — | 6.713 | 5.160 | — | — |
-| first | aligned | 16384 | 4 | — | 19.833 | 9.996 | — | — |
-| first | aligned | 16384 | 8 | — | 17.658 | 13.685 | — | — |
+| rank | random | 128 | 1 | 3.288 | 3.214 | 1.806 | 1.02× | 1.82× |
+| rank | random | 128 | 2 | 2.689 | 3.102 | 1.622 | 0.87× | 1.66× |
+| rank | random | 128 | 4 | 1.514 | 1.687 | 1.269 | 0.90× | 1.19× |
+| rank | random | 128 | 8 | 0.647 | 0.760 | 0.676 | 0.85× | 0.96× |
+| rank | random | 128 | 12 | 0.356 | 0.371 | 0.329 | 0.96× | 1.08× |
+| rank | random | 128 | 16 | 0.317 | 0.352 | 0.342 | 0.90× | 0.93× |
+| rank | random | 128 | 32 | 0.819 | 0.775 | 0.756 | 1.06× | 1.08× |
+| rank | random | 128 | 64 | 2.595 | 2.327 | 1.622 | 1.12× | 1.60× |
+| rank | random | 1024 | 1 | 49.237 | 46.408 | 11.373 | 1.06× | 4.33× |
+| rank | random | 1024 | 2 | 42.531 | 43.385 | 17.454 | 0.98× | 2.44× |
+| rank | random | 1024 | 4 | 27.731 | 27.653 | 7.193 | 1.00× | 3.86× |
+| rank | random | 1024 | 8 | 16.801 | 16.604 | 8.415 | 1.01× | 2.00× |
+| rank | random | 1024 | 12 | 5.575 | 5.427 | 5.592 | 1.03× | 1.00× |
+| rank | random | 1024 | 16 | 3.222 | 3.253 | 3.025 | 0.99× | 1.07× |
+| rank | random | 1024 | 32 | 6.699 | 6.392 | 4.987 | 1.05× | 1.34× |
+| rank | random | 1024 | 64 | 21.399 | 18.810 | 9.836 | 1.14× | 2.18× |
+| rank | random | 4096 | 1 | 268.446 | 265.457 | 61.659 | 1.01× | 4.35× |
+| rank | random | 4096 | 2 | 231.170 | 236.346 | 50.459 | 0.98× | 4.58× |
+| rank | random | 4096 | 4 | 160.647 | 158.840 | 43.436 | 1.01× | 3.70× |
+| rank | random | 4096 | 8 | 91.253 | 90.493 | 29.553 | 1.01× | 3.09× |
+| rank | random | 4096 | 12 | 67.909 | 68.741 | 26.255 | 0.99× | 2.59× |
+| rank | random | 4096 | 16 | 19.069 | 18.676 | 17.854 | 1.02× | 1.07× |
+| rank | random | 4096 | 32 | 29.893 | 25.444 | 31.009 | 1.17× | 0.96× |
+| rank | random | 4096 | 64 | 90.911 | 78.601 | 39.419 | 1.16× | 2.31× |
+| product | random | 4096 | 1 | 265.465 | 261.483 | 58.634 | 1.02× | 4.53× |
+| product | random | 4096 | 2 | 221.502 | 228.419 | 50.645 | 0.97× | 4.37× |
+| product | random | 4096 | 4 | 146.983 | 146.955 | 34.174 | 1.00× | 4.30× |
+| product | random | 4096 | 8 | 81.038 | 86.013 | 23.521 | 0.94× | 3.45× |
+| product | random | 4096 | 12 | 59.641 | 62.676 | 19.549 | 0.95× | 3.05× |
+| product | random | 4096 | 16 | 9.969 | 10.276 | 7.458 | 0.97× | 1.34× |
+| product | random | 4096 | 32 | 2.576 | 2.839 | 3.644 | 0.91× | 0.71× |
+| product | random | 4096 | 64 | 3.422 | 3.814 | 3.658 | 0.90× | 0.94× |
+| first | random | 4096 | 1 | 9.838 | 9.458 | 2.626 | 1.04× | 3.75× |
+| first | random | 4096 | 2 | 7.121 | 7.616 | 2.103 | 0.93× | 3.39× |
+| first | random | 4096 | 4 | 5.372 | 4.904 | 1.960 | 1.10× | 2.74× |
+| first | random | 4096 | 8 | 3.755 | 4.094 | 3.285 | 0.92× | 1.14× |
+| first | random | 4096 | 12 | 2.516 | 2.960 | 2.547 | 0.85× | 0.99× |
+| first | random | 4096 | 16 | 0.974 | 1.017 | 0.923 | 0.96× | 1.05× |
+| first | random | 4096 | 32 | 0.811 | 0.763 | 0.761 | 1.06× | 1.07× |
+| first | random | 4096 | 64 | 1.298 | 1.877 | 1.748 | 0.69× | 0.74× |
+| rank | imperfect | 128 | 4 | 2.319 | 1.965 | 1.225 | 1.18× | 1.89× |
+| rank | imperfect | 128 | 8 | 1.363 | 0.989 | 1.019 | 1.38× | 1.34× |
+| rank | periodic | 128 | 4 | 46.965 | 39.545 | 21.766 | 1.19× | 2.16× |
+| rank | periodic | 128 | 8 | 29.243 | 28.605 | 29.111 | 1.02× | 1.00× |
+| rank | constant | 128 | 4 | 29.595 | 31.365 | 16.000 | 0.94× | 1.85× |
+| rank | constant | 128 | 8 | 28.922 | 31.809 | 31.580 | 0.91× | 0.92× |
+| rank | aligned | 128 | 4 | 31.303 | 1.610 | 1.829 | 19.45× | 17.12× |
+| rank | aligned | 128 | 8 | 25.635 | 0.940 | 0.821 | 27.28× | 31.21× |
+| rank | aligned | 256 | 4 | 196.705 | 4.129 | 2.146 | 47.64× | 91.66× |
+| rank | aligned | 256 | 8 | 182.243 | 2.409 | 2.368 | 75.65× | 76.97× |
+| rank | aligned | 512 | 4 | 1393.570 | 10.528 | 2.988 | 132.37× | 466.41× |
+| rank | aligned | 512 | 8 | 1335.241 | 6.201 | 3.718 | 215.33× | 359.15× |
+| rank | aligned | 1024 | 4 | — | 24.740 | 6.721 | — | — |
+| rank | aligned | 1024 | 8 | — | 14.835 | 4.676 | — | — |
+| rank | aligned | 2048 | 4 | — | 56.405 | 12.526 | — | — |
+| rank | aligned | 2048 | 8 | — | 34.649 | 9.372 | — | — |
+| rank | aligned | 4096 | 4 | — | 136.736 | 30.618 | — | — |
+| rank | aligned | 4096 | 8 | — | 78.958 | 21.744 | — | — |
+| rank | aligned | 8192 | 4 | — | 335.203 | 80.416 | — | — |
+| rank | aligned | 8192 | 8 | — | 201.875 | 64.371 | — | — |
+| rank | aligned | 16384 | 4 | — | 797.435 | 201.795 | — | — |
+| rank | aligned | 16384 | 8 | — | 438.944 | 147.052 | — | — |
+| first | aligned | 128 | 4 | 0.518 | 0.296 | 0.133 | 1.75× | 3.89× |
+| first | aligned | 128 | 8 | 0.322 | 0.097 | 0.093 | 3.33× | 3.47× |
+| first | aligned | 256 | 4 | 1.471 | 0.243 | 0.218 | 6.07× | 6.76× |
+| first | aligned | 256 | 8 | 1.524 | 0.205 | 0.176 | 7.43× | 8.64× |
+| first | aligned | 512 | 4 | 5.185 | 0.420 | 0.382 | 12.34× | 13.56× |
+| first | aligned | 512 | 8 | 5.225 | 0.432 | 0.352 | 12.10× | 14.83× |
+| first | aligned | 1024 | 4 | 20.003 | 0.829 | 0.667 | 24.12× | 29.99× |
+| first | aligned | 1024 | 8 | 19.501 | 0.711 | 0.674 | 27.42× | 28.91× |
+| first | aligned | 2048 | 4 | 82.809 | 1.712 | 1.168 | 48.36× | 70.92× |
+| first | aligned | 2048 | 8 | 88.187 | 1.491 | 1.458 | 59.14× | 60.47× |
+| first | aligned | 4096 | 4 | 324.446 | 4.369 | 2.512 | 74.26× | 129.18× |
+| first | aligned | 4096 | 8 | 324.509 | 4.215 | 2.369 | 76.99× | 136.97× |
+| first | aligned | 8192 | 4 | — | 8.252 | 5.532 | — | — |
+| first | aligned | 8192 | 8 | — | 5.841 | 5.843 | — | — |
+| first | aligned | 16384 | 4 | — | 18.656 | 11.846 | — | — |
+| first | aligned | 16384 | 8 | — | 18.475 | 11.043 | — | — |
 
 ## Geometric means across random widths
 
 | Call | T | Old / one | Old / parallel | Faster cells, one | Faster cells, parallel |
 |---|---:|---:|---:|---:|---:|
-| rank | 128 | 1.01× | 1.36× | 4/8 | 5/8 |
-| rank | 1024 | 1.04× | 2.15× | 5/8 | 7/8 |
-| rank | 4096 | 1.03× | 2.75× | 4/8 | 8/8 |
-| product | 4096 | 0.93× | 2.27× | 2/8 | 6/8 |
-| first | 4096 | 0.98× | 1.43× | 4/8 | 4/8 |
-| rank | all | 1.03× | 2.01× | 13/24 | 20/24 |
+| rank | 128 | 0.95× | 1.25× | 3/8 | 6/8 |
+| rank | 1024 | 1.03× | 2.00× | 6/8 | 7/8 |
+| rank | 4096 | 1.04× | 2.47× | 6/8 | 7/8 |
+| product | 4096 | 0.96× | 2.30× | 2/8 | 6/8 |
+| first | 4096 | 0.94× | 1.55× | 3/8 | 6/8 |
+| rank | all | 1.01× | 1.83× | 15/24 | 20/24 |
 
 Maximum absolute discrepancies on inputs with an old-version measurement
 
@@ -379,13 +468,13 @@ Maximum absolute discrepancies on inputs with an old-version measurement
 
 | Task | Old | One | Up to eight | Narrow Soft | Soft | Old / one | Old / parallel |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| copy_lm8 | 2.095 | 1.943 | 1.570 | 1.900 | 2.028 | 1.08× | 1.33× |
-| copy_lm4 | 4.100 | 3.737 | 1.902 | 2.140 | 2.183 | 1.10× | 2.16× |
-| retrieval | 0.504 | 0.527 | 0.537 | 0.880 | 0.830 | 0.96× | 0.94× |
-| retrieval_classification | 0.516 | 0.491 | 0.537 | 0.822 | 0.826 | 1.05× | 0.96× |
-| dense_retrieval | 0.632 | 0.639 | 0.727 | 1.088 | 1.135 | 0.99× | 0.87× |
-| context_recall | 1.132 | 1.092 | 0.786 | 0.988 | 1.048 | 1.04× | 1.44× |
-| periodic_copy | 0.712 | 0.726 | 0.684 | 1.067 | 1.017 | 0.98× | 1.04× |
+| copy_lm8 | 2.121 | 1.809 | 1.649 | 1.898 | 1.893 | 1.17× | 1.29× |
+| copy_lm4 | 3.728 | 3.177 | 1.740 | 1.968 | 2.074 | 1.17× | 2.14× |
+| retrieval | 0.537 | 0.507 | 0.589 | 0.855 | 0.871 | 1.06× | 0.91× |
+| retrieval_classification | 0.553 | 0.531 | 0.558 | 0.898 | 0.925 | 1.04× | 0.99× |
+| dense_retrieval | 0.670 | 0.737 | 0.692 | 1.172 | 1.169 | 0.91× | 0.97× |
+| context_recall | 1.318 | 1.211 | 0.983 | 1.153 | 1.104 | 1.09× | 1.34× |
+| periodic_copy | 0.747 | 0.755 | 0.792 | 1.265 | 1.013 | 0.99× | 0.94× |
 
 42/42 comparisons agree on all recorded loss blocks, validation loss and accuracy.
 
@@ -413,34 +502,41 @@ Maximum absolute discrepancies on inputs with an old-version measurement
 | context_recall | 1.68144e-07 | 1.68144e-07 | 1.68144e-07 | 1.49952e-07 | 1.12401e-06 |
 | periodic_copy | 0.0011916 | 0.0011916 | 0.0011916 | 0.000335325 | 0.000781346 |
 
+## Individual wins across 21 task and seed pairs
+
+| Against | Last-15 training loss | Validation loss |
+|---|---:|---:|
+| Soft | 15/21 | 16/21 |
+| Narrow Soft | 11/21 | 13/21 |
+
 ## Time to loss 1.00, Up to eight
 
 | Task | Method | Hit | Median step | Median seconds |
 |---|---|---:|---:|---:|
-| copy_lm8 | Up to eight | 4/5 | 190 | 1.278 |
-| copy_lm8 | Narrow Soft | 4/5 | 210 | 1.712 |
-| copy_lm4 | Up to eight | 5/5 | 170 | 1.358 |
-| copy_lm4 | Narrow Soft | 4/5 | 180 | 1.635 |
+| copy_lm8 | Up to eight | 4/5 | 190 | 1.272 |
+| copy_lm8 | Narrow Soft | 4/5 | 210 | 1.795 |
+| copy_lm4 | Up to eight | 5/5 | 170 | 1.310 |
+| copy_lm4 | Narrow Soft | 4/5 | 180 | 1.676 |
 
 ## Time to loss 1.00, One thread
 
 | Task | Method | Hit | Median step | Median seconds |
 |---|---|---:|---:|---:|
-| copy_lm8 | One thread | 4/5 | 190 | 1.650 |
-| copy_lm8 | Narrow Soft | 4/5 | 210 | 1.526 |
-| copy_lm4 | One thread | 5/5 | 170 | 2.472 |
-| copy_lm4 | Narrow Soft | 4/5 | 180 | 1.652 |
+| copy_lm8 | One thread | 4/5 | 190 | 1.661 |
+| copy_lm8 | Narrow Soft | 4/5 | 210 | 1.682 |
+| copy_lm4 | One thread | 5/5 | 170 | 2.226 |
+| copy_lm4 | Narrow Soft | 4/5 | 180 | 1.870 |
 
 ## Mean erasure maps per step by 30-step block, seed 1401
 
 | Task | Block ends | Old | New | Old / new |
 |---|---:|---:|---:|---:|
-| copy_lm8 | 30 | 1328.8 | 1323.0 | 1.00× |
-| copy_lm8 | 120 | 5530.3 | 4063.3 | 1.36× |
-| copy_lm8 | 240 | 5635.4 | 4215.4 | 1.34× |
-| copy_lm4 | 30 | 5933.3 | 5869.5 | 1.01× |
-| copy_lm4 | 120 | 14692.0 | 11128.1 | 1.32× |
-| copy_lm4 | 240 | 17786.2 | 12235.0 | 1.45× |
+| copy_lm8 | 30 | 1328.8 | 1322.9 | 1.00× |
+| copy_lm8 | 120 | 5530.3 | 3005.2 | 1.84× |
+| copy_lm8 | 240 | 5635.4 | 3178.6 | 1.77× |
+| copy_lm4 | 30 | 5933.3 | 5853.3 | 1.01× |
+| copy_lm4 | 120 | 14692.0 | 8783.4 | 1.67× |
+| copy_lm4 | 240 | 17786.2 | 9290.4 | 1.91× |
 
 ## Reproduction
 
@@ -457,10 +553,12 @@ do
     python research/benchmark_horizon.py "$run" >"research/results/horizon-$run.csv"
 done
 python research/geometry_bench.py --counts >research/results/horizon-work.csv
+python research/check_fixed_depth.py >research/results/horizon-fixed.csv
 python research/report_horizon.py
 for threads in 1 8
 do
     ROSA_NUM_THREADS=$threads python research/check_erasure.py
+    ROSA_NUM_THREADS=$threads python research/check_erasure.py --repeated
 done
 python tests/run.py --exhaustive
 python tests/sanitize.py --tests sparse_erasures --no-leaks --output build/verified-horizon.json

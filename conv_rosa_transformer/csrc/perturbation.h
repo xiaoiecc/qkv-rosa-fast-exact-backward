@@ -8,6 +8,7 @@
 #include <cmath>
 #include <vector>
 #include <cstdint>
+#include <cstring>
 
 namespace rosa_differences {
 using rosa_subq::Route;
@@ -265,11 +266,15 @@ class Stream {
     void members(const Group& a,F f)const {
         for(Word bits=a.bits;bits;bits&=bits-1)f(a.x*b+low_bit(bits));
     }
-    void make_group(int x,Word bits) {
+    Group group(int x,Word bits,Route win) {
         int id=x*b+low_bit(bits);
-        Group a{x,id,head[id],bits,single(id),0};
+        Group a{x,id,head[id],bits,win,0};
         if(!(bits&(bits-1))) {a.count=1;a.weight=partner(id);}
         else members(a,[&](int i){++a.count;a.weight+=partner(i);});
+        return a;
+    }
+    void make_group(int x,Word bits) {
+        Group a=group(x,bits,single(x*b+low_bit(bits)));
         a.score=delta(a.win.end);
         int j=int(groups.size());
         critical.push_back(j);
@@ -419,9 +424,66 @@ class Stream {
         }
     }
 
+    // A QK/V interaction needs the actual single-flip address, even
+    // when two addresses currently carry identical values. Contract it
+    // before identifying those values for the remaining route pairs.
+    bool separate_payload=false;
+    void route_payload(int x,Word bits) {
+        if(!bits)return;
+        Route w=single(x*b+low_bit(bits));
+        if(w.end==base.end)return;
+        Group a=group(x,bits,w);
+        payload(a,w.end,1);payload(a,base.end,-1);
+        if(a.mass || a.sum)members(a,[&](int j){add(j,a.sum,a.mass);});
+    }
+    void reduce_payload() {
+        separate_payload=false;
+        if(base.length<=2)return;
+        // At depth d and beyond all surviving records must read exactly
+        // the original V. Keep one extra symbol on the base so it still
+        // wins the unedited row. All positive shorter lengths are exact.
+        const auto* value=v+(base.end+1)*b;
+        int d=1;
+        auto check=[&](Route r) {
+            if(r.length>=d && r.end!=base.end &&
+               std::memcmp(value,v+(r.end+1)*b,b))d=r.length+1;
+        };
+        for(auto r:aligned)check(r);
+        for(auto r:exact)check(r);
+        if(d+1>=base.length)return;
+        for(const auto& e:repairs)check(e.r);
+        for(const auto& e:joint)check(e.r);
+        if(d+1>=base.length)return;
+        for(int x:symbols) {
+            Word bits=split[x];
+            for(Word u=bits;u;u&=u-1)route_payload(x,u&-u);
+            if(inside(base,x))route_payload(x,mask(b)^bits);
+        }
+        separate_payload=true;
+        base.length=d+1;
+        auto limit=[&](Route& r) {r.length=std::min(r.length,d+(r.end==base.end));};
+        // Shortening can create a recency tie in a repair list.
+        // Restore the maximum at its head and rebuild single deletions.
+        for(auto& r:exact)limit(r);
+        for(auto& r:aligned) {limit(r);lengths[r.end]=r.length;}
+        for(auto& e:joint)limit(e.r);
+        for(auto& e:repairs)limit(e.r);
+        for(int x:symbols) {
+            deleted[x]=base;
+            for(Word u=split[x];u;u&=u-1) {
+                int j=head[x*b+low_bit(u)];
+                if(j<0)continue;
+                for(int i=repairs[j].next;i>=0;i=repairs[i].next)
+                    if(repairs[i].r>repairs[j].r)std::swap(repairs[i].r,repairs[j].r);
+            }
+        }
+        erase<false>(base,-1,-1,deleted);
+    }
     void contract(Group& a,int offset) {
         Route win=a.win;
-        if(win.end!=base.end){payload(a,win.end,1);payload(a,base.end,-1);}
+        if(!separate_payload && win.end!=base.end) {
+            payload(a,win.end,1);payload(a,base.end,-1);
+        }
         const double u=a.score;
         erase<true>(win,a.x,a.repair,keep);
         load(a.id);
@@ -596,6 +658,7 @@ class Stream {
             return;
         }
         if constexpr(Pairs) {
+            reduce_payload();
             if(!joint.empty() && links.empty())links.assign(2*m,-1);
             link_pairs();
             if(joint_route.empty() && (!symbols.empty() || !external.empty()))joint_route.resize(2*m);

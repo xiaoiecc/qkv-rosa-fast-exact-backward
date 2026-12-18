@@ -7,7 +7,7 @@ from conv_rosa_transformer import perturbation as current
 from conv_rosa_transformer.native_training import training_forward_numpy
 
 
-def case(seed):
+def case(seed, repeated=False):
     rng = np.random.default_rng(seed)
     b = int(rng.choice([1, 2, 3, 4, 5, 6, 7, 8, 10, 12, 16, 19, 20, 32, 48, 64]))
     n = int(rng.integers(3, min(380, 1500//b)))
@@ -33,6 +33,17 @@ def case(seed):
         q[-1, -2:] *= -1
     elif mode == 6:
         z[:2] = rng.uniform(size=z[:2].shape) - .91
+    if repeated:
+        # Long competing runs with different physical V addresses. Include
+        # isolated exceptions in both the route and the payload classes.
+        period = rng.integers(1, min(n, 8))
+        k[:] = k[np.arange(n) % period]
+        q[1:] = k[:-1]
+        v = z[2, 0, 0]
+        v[:] = v[np.arange(n) % (period if seed % 2 else 1)]
+        for _ in range(seed % 4):
+            u = rng.integers(3)
+            z[u, 0, 0, rng.integers(n), rng.integers(b)] *= -1
     g = rng.normal(size=z.shape[1:])
     g[:, :, :max(0, n-14)] = 0
     p = rng.normal(size=(1, 1, 3, n, b))
@@ -50,7 +61,7 @@ def case(seed):
     old = results(reference, previous_forward)
     new = results(current, training_forward_numpy)
     for i, (a, c) in enumerate(zip(old, new)):
-        label = f'seed={seed}, n={n}, b={b}, mode={mode}, call={i}'
+        label = f'seed={seed}, repeated={repeated}, n={n}, b={b}, mode={mode}, call={i}'
         assert len(a) == len(c), label
         assert a[-1]['nonzero_pair_rows'] == c[-1]['nonzero_pair_rows'], label
         for x, y in zip(a[:-1], c[:-1]):
@@ -60,7 +71,11 @@ def case(seed):
 
 
 if __name__ == '__main__':
+    import argparse
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--repeated', action='store_true')
+    args = parser.parse_args()
     for seed in range(1800):
-        case(seed)
+        case(seed, args.repeated)
         if seed % 100 == 99:
             print(f'Checked {seed+1} streams', flush=True)

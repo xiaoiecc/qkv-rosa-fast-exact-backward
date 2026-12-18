@@ -103,5 +103,16 @@ class SparseErasureTest(unittest.TestCase):
         _, cache, _ = training_forward_numpy(x, x, x, np.zeros((1, b)), np.ones((1, b)))
         p = np.ones((1, 1, 3, n, b))
         _, _, counts = perturbation_numpy(cache, x, p)
-        # The runner-up reaches t-1, but loses ties to the latest end.
-        self.assertEqual(counts['stars'], sum(1+2*max(1, t-1) for t in range(1, n)))
+        # After address-dependent V interactions all positive ends have
+        # one payload. At most two baseline maps plus four anchor maps.
+        self.assertLessEqual(counts['stars'], 6*(n-1))
+
+    def test_equal_payloads_do_not_identify_v_coordinates(self):
+        # Equal values still have different physical V partners. An early
+        # distinct value also tests the boundary of the shorter scan.
+        for n, b, boundary in [(9, 2, 0), (11, 2, 3), (11, 1, 4)]:
+            z = np.ones((3, n, b))
+            z[2, :boundary] = -1.
+            g = np.zeros((n, b))
+            g[-1] = 2.**np.arange(b)
+            self.check_all(z, g)

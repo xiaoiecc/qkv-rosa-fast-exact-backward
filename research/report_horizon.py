@@ -14,6 +14,27 @@ def load(name):
         return list(csv.DictReader(f))
 
 
+def fixed_depth():
+    trials = load('horizon-fixed.csv')
+    data = {(r['task'], int(r['seed'])): r for r in trials}
+    seeds = (1401, 1501, 1502, 1503)
+    assert len(data) == len(trials) == 8
+    for row in load('horizon-training.csv'):
+        if (row['task'], int(row['seed'])) in data and row['method'] == 'one':
+            assert row['last15'] == data[row['task'], int(row['seed'])]['last15']
+    print('## Differences caused by an eight-symbol cap\n')
+    print('| Task | Rows | Two candidates | Base | Single | Pair only | Pair only with score change |')
+    print('|---|---:|---:|---:|---:|---:|---:|')
+    for task in ('copy_lm8', 'copy_lm4'):
+        fields = ('rows', 'two_candidates', 'base', 'single', 'pair_only', 'pair_only_score')
+        counts = [sum(int(data[task, seed][key]) for seed in seeds) for key in fields]
+        n, candidates, base, single, pair, score = counts
+        assert n == 4*3*6*(16//int(task[-1]))*30
+        assert 0 <= score <= pair and base + single + pair <= candidates <= n
+        print(f'| {task} | ' + ' | '.join(map(str, counts)) + ' |')
+    print()
+
+
 def kernels():
     rows = load('horizon-kernel.csv')
     trials = {(r['operation'], r['input'], int(r['n']), int(r['bits']),
@@ -104,6 +125,20 @@ def training():
     print()
 
 
+def paired_wins():
+    rows = load('horizon-training.csv')
+    runs = {(r['task'], r['seed'], r['method']): r for r in rows}
+    print('## Individual wins across 21 task and seed pairs\n')
+    print('| Against | Last-15 training loss | Validation loss |')
+    print('|---|---:|---:|')
+    for method, name in [('soft', 'Soft'), ('soft_margin', 'Narrow Soft')]:
+        counts = [sum(float(r[field]) < float(runs[t, seed, method][field])
+                      for (t, seed, m), r in runs.items() if m == 'one')
+                  for field in ('last15', 'validation')]
+        print(f'| {name} | {counts[0]}/21 | {counts[1]}/21 |')
+    print()
+
+
 def thresholds(name, version, label):
     rows = load(name)
     assert len(rows) == 460
@@ -140,8 +175,10 @@ def work():
 
 
 if __name__ == '__main__':
+    fixed_depth()
     kernels()
     training()
+    paired_wins()
     thresholds('horizon-threshold.csv', 'eight', 'Up to eight')
     thresholds('horizon-serial.csv', 'one', 'One thread')
     work()
