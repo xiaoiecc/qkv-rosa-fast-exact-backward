@@ -103,4 +103,5 @@ class SparseErasureTest(unittest.TestCase):
         _, cache, _ = training_forward_numpy(x, x, x, np.zeros((1, b)), np.ones((1, b)))
         p = np.ones((1, 1, 3, n, b))
         _, _, counts = perturbation_numpy(cache, x, p)
-        self.assertEqual(counts['stars'], sum(1+2*t for t in range(1, n)))
+        # The runner-up reaches t-1, but loses ties to the latest end.
+        self.assertEqual(counts['stars'], sum(1+2*max(1, t-1) for t in range(1, n)))

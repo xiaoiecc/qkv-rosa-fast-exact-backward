@@ -57,8 +57,10 @@ objective. No pair matrix is allocated.
 The [factorization proof](paired-erasures.md) expresses the two-edit
 winner as the maximum over surviving exact prefixes, one-repair prefixes
 clipped at the other symbol and joint exceptions. The C++ kernel builds
-these lists from one indexed scan per active row. The same scan handles
-the first-only call at search radius one. See the [timings](sparse-erasures.md)
+these lists from one posting lookup pass per active row. The same index
+handles the first-only call at search radius one. The current
+[endpoint bound and measurements](winner-horizon.md) cover the additional
+competition cutoff. See the [earlier timings](sparse-erasures.md)
 for comparisons with the [earlier per-bit implementation](https://github.com/xiaoiecc/qkv-rosa-fast-exact-backward/tree/14473a484f8928b1d442290c25f0b8bd0ebd497c).
 
 ### Which endpoints have to be inspected?
@@ -75,9 +77,10 @@ At the deepest level inspect every hit, including when the true length
 extends beyond a packed word. For wide symbols the index can instead
 partition the newest symbol into three disjoint bit fields. At least one
 field survives two changes and every hit is verified. These layouts feed
-the same factorization. Each inspected end is compared once per row
-against the original unprojected streams to locate its first three
-mismatching bits.
+the same factorization. Each end enters the comparison at most once per row.
+Compare the unprojected streams up to the first three mismatching
+bits or the certified endpoint bound. Only candidates still competing
+at the current depth need a deeper round of comparisons.
 
 At shorter depths the index can reject entire lists or their old tails.
 The precise conditions follow from two observations.
@@ -133,7 +136,10 @@ their recency advantage and disjoint K intervals.
 For a first-only call let $(L,e)$ be the original winner. The same
 index needs radius one. Cap the deepest lookup at $L+1$ and at the
 available history. At shorter lengths a K edit inside the original
-winner only needs repairs whose ends overlap that interval. For exact
+winner only needs repairs whose ends overlap that interval. For
+a shorter repair of length $h$, editing a key older than $e-h$ leaves
+a longer survivor. This limits the scan even for a very long match.
+For exact
 survivors also keep the latest end and, if needed, the latest end to
 its left outside the interval. A K edit outside the winner must beat
 it, so include **all** length-$L$ repairs ending later than $e$.
@@ -205,28 +211,12 @@ up to $O(T)$ entries. Buffers are reused between rows. This replaces
 the previous conservative bound $O(T^4b+T^3b^2)$ without requiring a
 choice between two training kernels.
 
-For independent uniform Q and K at fixed width the expected time remains
-$T\,\mathrm{polylog}(T)$ in the word RAM model with packing and lookup
-width growing with $\log T$. To see this, take a union bound over rows,
-depths and radius-two variants. The longest prefix within two mismatches
-is $O(\log T)$ with high probability by the bound
-$(1+hb+(hb)^2)2^{-hb}$ for a fixed prefix. At the deepest level the
-indexed width is at least $\log_2 T$ up to a constant, so each list has
-polylogarithmic size with high probability. In the band layout the
-expected occupancy is bounded by construction.
-
-At a short level, every suffix interval of length
-$O(h\,2^{hb}\log T)$ contains three disjoint witnesses for every
-relevant word with high probability, unless the history is shorter.
-Use disjoint blocks conditional on the query, and a union bound. Thus
-the cutoffs above confine all scans to that interval plus $O(h)$ ends.
-Partitioning by residue modulo $h$ gives independent Bernoulli trials
-within each residue class. A binomial tail bound now gives polylogarithmic
-occupancy per scanned list. The number of depths, masks, inspected ends,
-repair records, winner lengths and critical groups is then polylogarithmic.
-Choose the failure exponent large enough to absorb the polynomial
-worst case in expectation. Learned or repetitive streams need not satisfy
-the independence assumption.
+For iid uniform K and arbitrary Q and V at fixed width, the expected
+bit-score time is $T\,\mathrm{polylog}(T)$ in a word RAM model with
+packing and lookup widths growing with $\log T$. The [proof](winner-horizon.md#a-bound-uniform-over-queries)
+uses a distance bound between distinct K suffixes and simultaneous
+posting-list bounds for every query word. Each parallel route lane uses
+its own index and scratch space. Highly repetitive K can defeat the bound.
 
 ## From responses to a training rule
 

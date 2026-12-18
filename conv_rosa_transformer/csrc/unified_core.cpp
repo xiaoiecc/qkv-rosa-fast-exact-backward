@@ -61,6 +61,7 @@ ROSA_EXPORT int rosa_matching_stats(int n,const uint64_t*q,const uint64_t*k,
    catch(...){return 3;}
 }
 
+#include "parallel_credit.h"
 #include "perturbation.h"
 #include "route_moment.h"
 #include "plane_moment.h"
@@ -82,20 +83,95 @@ ROSA_EXPORT int rosa_perturbation(int streams,int n,int bits,const uint64_t* q,
         if(!n || !streams)return 0;
         if(!q || !k || !v || !lengths || !ends || !g || !e0 || !e1 || !linear)return 1;
         if(options && (!qz || !kz || !vz || !ge0 || !ge1))return 1;
+        for(size_t pos=0;pos<size_t(streams)*n;pos+=n)for(int t=0;t<n;++t) {
+            int len=lengths[pos+t],end=ends[pos+t];
+            if(len<0 || len>t || end < -1 || end>=t || len>end+1 || (len==0)!=(end<0))return 1;
+        }
+        using namespace rosa_differences;
+        const int workers=thread_count(n,streams);
+        // Split independent streams first. Within one stream, stripe
+        // output rows across a bounded number of private indices and
+        // divide the plane recurrence into disjoint ranges of bits.
+        const int lanes=stream_lanes(workers,streams,n,bits);
+        // Per-lane route storage grows with width while the density
+        // of short random matches falls. Keep a minimum number of
+        // rows in each slice, especially for first-only products.
+        const int grain=(options || product?4:32)*bits*bits;
+        const int routes=std::min(lanes,std::max(1,n/grain));
+        // Plane work scales with n*bits^2. Its partitions do not need
+        // a local route index, and can run alongside the route slices.
+        const bool planes=options && moment && symmetric;
+        const int plane_jobs=planes?int(uint64_t(n)*bits*bits/(256*1024)):0;
+        const int parts=std::min(lanes,std::max(routes,plane_jobs));
+        const int plane_parts=std::min(parts,bits);
+        const int jobs=streams*parts;
+        struct alignas(64) Partial {
+            std::vector<double> d,hp;
+            uint64_t count[4]{};
+        };
+        std::vector<Partial> partial(jobs);
+        std::vector<PlaneInputs> shared(parts>1 && planes?streams:0);
+        for(int s=0;s<int(shared.size());++s) {
+            size_t a=size_t(s)*cells,emb=size_t(s%groups)*bits;
+            shared[s].init(n,bits,v+a,e1+emb,g+a);
+        }
+        distribute(workers,jobs,[&](int job) {
+            const int s=job/parts,lane=job%parts;
+            const size_t pos=size_t(s)*n,a=s*cells,emb=size_t(s%groups)*bits;
+            Partial& part=partial[job];
+            if(lane && lane<routes) {
+                part.d.resize(3*cells);
+                if(product)part.hp.resize(3*cells);
+            }
+            double* out=lane?part.d.data():linear+3*a;
+            double* hp=product?(lane?part.hp.data():product+3*a):nullptr;
+            LocalModel model{};
+            if(options)model={qz+a,kz+a,vz+a,options->tau,
+                trust/rosa_exact::train_radius(e0+emb,e1+emb,bits),bool(symmetric)};
+            if(lane<routes) {
+                Stream sweep(n,bits,q+pos,k+pos,v+a,g+a,e0+emb,e1+emb,
+                    direction?direction+3*a:nullptr,out,options?out:hp,part.count,options?&model:nullptr);
+                sweep.run(lengths+pos,ends+pos,lane,routes);
+            }
+            if(options && lane<routes) {
+                const double* logits[]={model.q,model.k,model.v};
+                for(int i=0;i<3;++i)for(size_t j=0;j<cells;++j)
+                    if(logits[i][j]>0.)out[i*cells+j]=-out[i*cells+j];
+                if(!symmetric && moment && !lane)add_route_moment(n,bits,q+pos,k+pos,v+a,e1+emb,g+a,moment,out);
+            }
+            if(planes && lane<bits) {
+                const int start=bits*lane/plane_parts,stop=bits*(lane+1)/plane_parts;
+                PlaneInputs local;
+                if(parts==1)local.init(n,bits,v+a,e1+emb,g+a);
+                const auto& inputs=parts==1?local:shared[s];
+                const size_t width=stop-start;
+                if(lane>=routes) {
+                    part.d.resize(2*n*width+cells);
+                    out=part.d.data();
+                }
+                add_plane_moment(n,bits,q+pos,k+pos,e1+emb,inputs,out,start,stop,lane>=routes);
+            }
+        });
+        // Fold partials in a fixed order. Embedding gradients are shared
+        // across examples and are accumulated in original stream order.
         for(int s=0;s<streams;++s) {
             size_t pos=size_t(s)*n,a=s*cells,emb=size_t(s%groups)*bits;
-            for(int t=0;t<n;++t) {
-                int len=lengths[pos+t],end=ends[pos+t];
-                if(len<0 || len>t || end < -1 || end>=t || len>end+1 || (len==0)!=(end<0))return 1;
-            }
-            rosa_differences::LocalModel model{};
             double* out=linear+3*a;
-            if(options) {
-                model={qz+a,kz+a,vz+a,options->tau,trust/rosa_exact::train_radius(e0+emb,e1+emb,bits),bool(symmetric)};
+            for(int l=0;l<parts;++l) {
+                const auto& part=partial[s*parts+l];
+                for(int k=0;k<4;++k)stats[k]+=part.count[k];
+                if(l>=routes) {
+                    if(part.d.empty())continue;
+                    int start=bits*l/plane_parts,stop=bits*(l+1)/plane_parts;
+                    size_t width=stop-start;
+                    for(int kind=0;kind<2;++kind)for(int t=0;t<n;++t)
+                        for(size_t j=0;j<width;++j)out[kind*cells+t*bits+start+j]+=part.d[(kind*n+t)*width+j];
+                    for(size_t j=0;j<cells;++j)out[2*cells+j]+=part.d[2*n*width+j];
+                } else if(l) {
+                    for(size_t j=0;j<3*cells;++j)out[j]+=part.d[j];
+                    if(product)for(size_t j=0;j<3*cells;++j)product[3*a+j]+=part.hp[j];
+                }
             }
-            rosa_differences::Stream sweep(n,bits,q+pos,k+pos,v+a,g+a,e0+emb,e1+emb,
-                direction?direction+3*a:nullptr,out,options?out:(product?product+3*a:nullptr),stats,options?&model:nullptr);
-            sweep.run(lengths+pos,ends+pos);
             if(options) {
                 for(int t=0;t<n;++t) {
                     const int end=ends[pos+t];
@@ -105,13 +181,7 @@ ROSA_EXPORT int rosa_perturbation(int streams,int n,int bits,const uint64_t* q,
                         else ge1[emb+j]+=(2*int(v[a+size_t(end+1)*bits+j])-1)*adj;
                     }
                 }
-                const double* logits[]={model.q,model.k,model.v};
-                for(int i=0;i<3;++i)for(size_t j=0;j<cells;++j) {
-                    double& d=out[i*cells+j];
-                    if(logits[i][j]>0.)d=-d;
-                }
-                if(moment && symmetric)rosa_differences::add_plane_moment(n,bits,q+pos,k+pos,v+a,e1+emb,g+a,out);
-                else if(moment)rosa_differences::add_route_moment(n,bits,q+pos,k+pos,v+a,e1+emb,g+a,moment,out);
+                const double* logits[]={qz+a,kz+a,vz+a};
                 if(!options->logit_mode)for(int i=0;i<3;++i)for(size_t j=0;j<cells;++j) {
                     double& d=out[i*cells+j];
                     if(d!=0.)d=rosa_exact::train_chain(logits[i][j],0,d,*options);

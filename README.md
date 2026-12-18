@@ -37,14 +37,22 @@ from conv_rosa_transformer.rank_layer import RankQKVRosa
 layer = RankQKVRosa(128, 8)
 ```
 
-The native backward now groups bits that break the same matches and
-indexes the exceptions. On one CPU thread it sped up the backward bit
-scores by 1.33× geometrically across 24 random configurations (22 faster).
-Full 240-step runs on the synthetic 8-bit and 4-bit copy Transformers
-sped up by 3.68× and 2.57× over the earlier rank layer. Two small
-retrieval tasks took about 5% longer. The learning rule is unchanged.
+The native paired backward stops following a match once no rival
+can catch it after two flips. With iid uniform keys the expected
+bit-score cost is now near-linear at fixed width even for queries
+chosen after seeing the keys, in the growing-word model. The
+repetitive-key worst case remains cubic at fixed width.
 
-[Current timings and limitations](docs/sparse-erasures.md) · [Objective and proof](docs/crossings.md) · [12-seed loss study](docs/plane-results.md) · [Earlier slope controls](docs/crossings-results.md)
+Against the previous sparse erasure kernel the geometric mean speedup
+across 24 independent random configurations was 1.03× on one CPU
+thread and 2.01× with up to eight (20 of 24 faster). A shifted copy
+of random keys at 8 bits and length 512 ran 175× faster on one thread.
+The 240-step 8-bit and 4-bit copy tasks sped up 1.33× and 2.16× with
+up to eight threads. Three short retrieval tasks slowed down.
+Set `ROSA_NUM_THREADS=1` to restrict native work to one thread.
+By default the limit follows `OMP_NUM_THREADS` if set, otherwise eight.
+
+[Current proof, timings and limitations](docs/winner-horizon.md) · [Earlier kernel](docs/sparse-erasures.md) · [Objective and proof](docs/crossings.md) · [12-seed loss study](docs/plane-results.md) · [Earlier slope controls](docs/crossings-results.md)
 
 ## Complete paired training baseline
 
@@ -65,7 +73,7 @@ the raw single differences and the exact mixed product for a frozen output
 adjoint. Neither operation samples pairs. Complete pair evaluation can be
 much slower than the default on repetitive inputs.
 
-[Derivation and API](docs/complete-pairs.md) · [Current product timings](docs/sparse-erasures.md#first-only-and-complete-product-calls) · [Earlier training study](docs/complete-pairs-results.md)
+[Derivation and API](docs/complete-pairs.md) · [Current product timings](docs/winner-horizon.md#single-stream-milliseconds) · [Earlier training study](docs/complete-pairs-results.md)
 
 ## Existing first and selected-pair rules
 

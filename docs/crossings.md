@@ -109,7 +109,7 @@ still uses every bit and all suffix lengths.
 
 ### Reverse calculation
 
-For each plane store both pre-update innovations
+For each plane define the two pre-update innovations
 $\eta^h_t=v_t-pP^h_{t-1,i}$. Put $a_t=g_t/(bA_t)$ where $g_t$ is the
 output adjoint. The Q score is $(P^+_{t,i}-P^-_{t,i})^\top a_t$.
 In reverse time add $a_t$ into the accumulator $B^{q_{t,i}}$.
@@ -126,6 +126,9 @@ differences (positive minus negative, divided by two) of the signed
 carrier against the frozen adjoint. Tests enumerate completions of the
 hidden bits and re-run latest-match retrieval independently.
 
+The [scalar recurrence](winner-horizon.md#a-scalar-identity-for-the-plane-reverse-pass)
+reconstructs both innovation contractions with one saved scalar per
+time and plane, plus a second scalar for the singular one-bit case.
 The additional signal costs $O(Tb^2)$ time and $O(Tb+b)$ space per stream.
 Add it to the oriented pair score to form $c$. The equal combination of
 the two scores, zero-null surrogate and fair-bit prior are modeling

@@ -1,4 +1,4 @@
-"""Differential stress check against 14473a4. See docs/sparse-erasures.md."""
+"""Differential stress check against the supplied previous package. See docs/winner-horizon.md."""
 import numpy as np
 
 from previous import perturbation as reference

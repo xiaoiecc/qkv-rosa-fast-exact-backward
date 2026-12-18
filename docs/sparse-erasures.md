@@ -2,6 +2,9 @@
 
 [How the index works](complete-pairs.md#sparse-symbol-erasures) · [Route identity](paired-erasures.md) · [Slope-free training objective](crossings.md)
 
+These are historical results for [4901ef6](https://github.com/xiaoiecc/qkv-rosa-fast-exact-backward/tree/4901ef6e2461b3f51483abd86b00c032b1206f4a).
+For the current kernel see [the endpoint bound and its measurements](winner-horizon.md).
+
 The reference is [14473a4](https://github.com/xiaoiecc/qkv-rosa-fast-exact-backward/tree/14473a484f8928b1d442290c25f0b8bd0ebd497c).
 The two versions have the same hard forward, rank projection, plane
 statistic and physical flip objective. The change replaces the per-bit

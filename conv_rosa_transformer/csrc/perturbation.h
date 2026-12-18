@@ -41,6 +41,8 @@ class Stream {
     PrefixIndex index;
     int t=0;
     Route base;
+    int horizon;
+    std::vector<int> pending,frontier;
     const LocalModel* model;
     double penalty=0.;
     std::vector<double> cost,weights,mass,update;
@@ -112,12 +114,13 @@ class Stream {
     // Find the ages of the first three mismatching comparisons. The low
     // end of each packed word holds its newest symbol.
     template<bool Pairs>
-    void inspect(int r) {
+    void inspect(int r,int depth,bool defer) {
         Difference d[2];
-        int count=0,limit=r+1;
-        for(int off=0;off<=r;off+=lanes) {
+        const int span=std::min(depth,r+1);
+        int count=0,limit=span;
+        for(int off=0;off<span;off+=lanes) {
             Word bits=query[t-off]^key[r-off];
-            if(r+1-off<lanes)bits&=mask((r+1-off)*b);
+            if(span-off<lanes)bits&=mask((span-off)*b);
             while(bits) {
                 const int p=low_bit(bits);
                 if(count==(Pairs?2:1)){limit=off+age[p];break;}
@@ -126,7 +129,14 @@ class Stream {
             }
             if(bits)break;
         }
-        const int h=count?d[0].age:r+1;
+        if(defer && limit==depth) {
+            pending.push_back(r);
+            return;
+        }
+        // The (budget+1)-st mismatch bounds how far this rival can
+        // ever reach. A later rival also wins ties.
+        if(r!=base.end)horizon=std::max(horizon,limit+(r>base.end));
+        const int h=count?d[0].age:span;
         if(h && (!Pairs || h>=index.floor[2])) {
             if(!Pairs || r>=index.disjoint(query[t],h,3))exact.push_back({h,r});
             // A simultaneous Q/K complement can restore a match
@@ -350,6 +360,7 @@ class Stream {
             Route ri=single_if_touched(v.i),rj=single_if_touched(v.j);
             bool a=ri!=base,c=rj!=base;
             if(!a && !c) {
+                if(!(v.r>base))continue;
                 if(links[v.i]<0)external.push_back(v.i);
             } else {
                 if(!(v.r>clip(ri,symbol_of(v.j))) || !(v.r>clip(rj,symbol_of(v.i))))continue;
@@ -530,8 +541,45 @@ class Stream {
         const int pos=base.end<0?-1:(base.end+1)*b;
         if(pos>=0)for(int j=0;j<b;++j)
             first[2*m+pos+j]+=-2*(2*int(v[pos+j])-1)*amplitude[j]*g[t*b+j];
+        // Defer the known winner. If its prefix of length horizon
+        // survives, even the best repaired rival loses. Otherwise the
+        // first new mismatch is inside that prefix. Both cases preserve
+        // the read endpoint, including after simultaneous Q/K flips.
+        horizon=1;
+        // Start beyond the matched prefix, and no shallower than
+        // any full prefix index used for disjoint-witness pruning.
+        int depth=std::max(lanes,base.length+1);
+        index.visit<Pairs>(t,query[t],base.length,base.end,[&](int r) {
+            ++stats[1];
+            if(r!=base.end)inspect<Pairs>(r,depth,true);
+        });
+        if(!pending.empty()) {
+            // A repaired alignment may be far longer than the original
+            // winner. Double the common prefix limit while at least two
+            // rivals reach it. At the last unique survivor its unobserved
+            // tail can never decide which payload is read.
+            if(base.length)inspect<Pairs>(base.end,depth,true);
+            while(pending.size()>1) {
+                depth=std::min(n,depth*2);
+                frontier.swap(pending);
+                pending.clear();
+                for(int r:frontier)inspect<Pairs>(r,depth,true);
+            }
+            if(!pending.empty())inspect<Pairs>(pending[0],depth,false);
+            pending.clear();
+        } else if(horizon<base.length) {
+            base.length=horizon;
+            exact.push_back(base);
+            if constexpr(Pairs) {
+                // Single repairs may already have registered owners
+                // outside the shorter interval with the old default.
+                for(int x:symbols)deleted[x]=base;
+                lengths[base.end]=horizon;
+                length_stamp[base.end]=t;
+                aligned.push_back(base);
+            }
+        } else if(base.length)inspect<Pairs>(base.end,std::max(lanes,horizon),false);
         if constexpr(Pairs)for(int a=0;a<base.length;++a){include(t-a);include(n+base.end-a);}
-        index.visit<Pairs>(t,query[t],base.length,base.end,[&](int r){++stats[1];inspect<Pairs>(r);});
         stats[2]+=joint.size();
         erase<false>(base,-1,-1,deleted);
         if constexpr(!Pairs) {
@@ -540,7 +588,7 @@ class Stream {
                 emit_symbol(n+base.end-a);
             }
             for(auto record:repairs)if(head[record.next]>=0) {
-                first[record.next]+=delta(record.r.end);
+                if(record.r>base)first[record.next]+=delta(record.r.end);
                 head[record.next]=-1;
             }
             exact.clear();
@@ -605,9 +653,11 @@ public:
             key[i]=((i && b<64?key[i-1]<<b:0)|k_[i])&mask(lanes*b);
         }
     }
-    void run(const int32_t* lengths,const int32_t* ends) {
-        for(t=1;t<n;++t) {
-            index.insert(t-1,key[t-1]);
+    void run(const int32_t* lengths,const int32_t* ends,int lane=0,int lanes_per_stream=1) {
+        int next_key=0;
+        for(t=1+lane;t<n;t+=lanes_per_stream) {
+            // A lane owns queries, not a subset of the history.
+            for(;next_key<t;++next_key)index.insert(next_key,key[next_key]);
             base={lengths[t],ends[t]};
             if(std::any_of(g+t*b,g+(t+1)*b,[](double x){return x!=0.;})) {
                 if(second)row<true>();

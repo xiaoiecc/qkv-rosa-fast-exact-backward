@@ -94,8 +94,11 @@ public:
         // inside the winning substring. Q repairs of a given prefix use
         // only its latest occurrence. At greater priority collect all hits.
         if constexpr(!Pairs) {
-            const int begin=end-length+1;
             const int depth=std::min({length+1,t,int(levels.size())});
+            // A repair with length h < depth must beat the old match
+            // clipped at the edited key. A key older than end-h cannot
+            // matter, even when the original match spans the whole past.
+            const int begin=std::max(end-length+1,end-depth+1);
             const auto& top=levels[depth-1];
             auto all=[&](Word w) {
                 for(int r=top.last(w);r>=0;r=top.previous(r))take(r);
