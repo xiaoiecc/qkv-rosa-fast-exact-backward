@@ -23,6 +23,43 @@ optimizer.step()
 
 [从四次方朴素做法开始的中文教程](ALGORITHM.zh-CN.md) · [English derivation](ALGORITHM.md) · [Formal proof](docs/subquadratic-proof.md)
 
+## Direct QKV updates from joint perturbations
+
+[Derivation and all measurements (中文)](docs/subset.md) · [Layer and step](conv_rosa_transformer/subset.py) · [Native contraction](conv_rosa_transformer/csrc/subset.h) · [Independent tests](tests/test_subset.py)
+
+~~~python
+import torch
+from conv_rosa_transformer.subset import SubsetQKVRosa, SubsetStep
+
+model = SubsetQKVRosa(32, 8)
+qkv = SubsetStep(model)
+other = torch.optim.AdamW(qkv.other_parameters(model), lr=0.003)
+x, target = torch.randn(2, 3, 64, 32)
+
+qkv.zero_grad()
+other.zero_grad(set_to_none=True)
+loss = (model(x) - target).square().mean()
+loss.backward()
+other.step()
+qkv.step()
+~~~
+
+The hard forward stays unchanged. Each aligned word retains a uniformly
+sized nonempty random subset of comparisons. Marginalizing the whole
+suffix gives a conditional readout for the backward. A second-moment
+calculation maps these votes to unit affine rows, including any bias.
+The QKV step needs no proposal, sign slope or learning rate. This is a
+surrogate for the hard winner. The default exact finite differences
+remain available separately.
+
+Construct the optimizers after tying modules, use a single combined
+backward per step and save both optimizer states. The research layer
+supports CPU float32 and float64. In eight new paired seeds with unit
+initial projection rows, mean full-run and tail training losses were lower
+than both Soft references on all eight tasks. Validation means were lower
+on seven against standard Soft and eight against narrow Soft. Long random
+streams remain expensive at quadratic time and linear scratch space.
+
 ## Real loss along a shared QKV update
 
 [Derivation and measured limits](docs/projection-path.md) · [Sparse CPU trace](conv_rosa_transformer/projection_path.py) · [Differentiable integral](research/path_integral.py) · [Training study](research/benchmark_path.py)

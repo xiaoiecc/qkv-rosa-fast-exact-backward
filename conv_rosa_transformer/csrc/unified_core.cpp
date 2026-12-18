@@ -324,3 +324,36 @@ ROSA_EXPORT int rosa_projection_path(int batch,int n,int c,int bits,
         return rosa_path::trace(batch,n,c,bits,start,end,capacity,times,rows,prev,signs,counts);
     } catch(const std::bad_alloc&) {return -3;} catch(...) {return -4;}
 }
+
+#include "subset.h"
+
+ROSA_EXPORT int rosa_subset_credit(int streams, int groups, int n, int b,
+    const uint64_t* q, const uint64_t* k, const uint8_t* v, const double* g,
+    const double* empty, const double* amplitude, const int32_t* ends,
+    double* out, double* ge0, double* ge1) {
+    try {
+        if (!rosa_exact::training_shape(1,groups,n,b) || streams<0 || streams%groups ||
+            !ge0 || !ge1) return 1;
+        std::fill_n(ge0,size_t(groups)*b,0.);
+        std::fill_n(ge1,size_t(groups)*b,0.);
+        if (!streams || !n) return 0;
+        if (!q || !k || !v || !g || !empty || !amplitude || !ends || !out) return 1;
+        const size_t size = size_t(n)*b;
+        if (!rosa_exact::finite_values(g,streams*size)) return 4;
+        rosa_differences::distribute(rosa_differences::thread_count(n,streams),streams,[&](int s){
+            size_t pos = size_t(s)*n, base = pos*b, emb = size_t(s%groups)*b;
+            rosa_subset::scores(n,b,q+pos,k+pos,v+base,g+base,empty+emb,amplitude+emb,out+3*base);
+        });
+        for (int s = 0; s < streams; ++s) for (int t = 0; t < n; ++t) {
+            int r = ends[size_t(s)*n+t];
+            if (r < -1 || r >= t) return 1;
+            size_t base = s*size, emb = size_t(s%groups)*b;
+            for (int j = 0; j < b; ++j) {
+                double a = g[base+t*b+j];
+                if (r < 0) ge0[emb+j] += a;
+                else ge1[emb+j] += a*(2*v[base+(r+1)*b+j]-1);
+            }
+        }
+        return 0;
+    } catch (const std::bad_alloc&) {return 2;} catch (...) {return 3;}
+}
