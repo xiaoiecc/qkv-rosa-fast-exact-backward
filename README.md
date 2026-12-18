@@ -23,7 +23,28 @@ optimizer.step()
 
 [从四次方朴素做法开始的中文教程](ALGORITHM.zh-CN.md) · [English derivation](ALGORITHM.md) · [Formal proof](docs/subquadratic-proof.md)
 
-## One engine, three independent choices
+## Complete paired training
+
+To include every physical single and double flip, with a dense training
+signal even across three-bit mismatches, use
+
+```python
+layer = NBitQKVRosa(128, 8, credit_order="full_second",
+                   credit_to_logit="margin", trust_diagonal=0.,
+                   moment_weight=1.)
+```
+
+The hard forward is unchanged. This configuration contracts every mixed
+Q/K/V response and adds a differentiable one-symbol route statistic. The
+latter is a surrogate. Set `moment_weight=0.` to study the local rule alone.
+The independent `perturbation_numpy(cache, grad_y, direction)` API returns
+the raw single differences and the exact mixed product for a frozen output
+adjoint. Neither operation samples pairs. Complete pair evaluation can be
+much slower than the default on repetitive inputs.
+
+[Derivation and API](docs/complete-pairs.md) · [Training loss and CPU timings](docs/complete-pairs-results.md)
+
+## Existing first and selected-pair rules
 
 ```python
 layer = NBitQKVRosa(
@@ -47,7 +68,7 @@ approximate = NBitQKVRosa(
 | `randomized` | `True` | Compatibility option for the complete engine and verified lookup caches in the sampled estimator |
 | `backward_mode` | `"exact"` | All credit contributions, or an explicit residual-row/channel estimator |
 
-Both credit orders use the same exact interval sweep. Explicit approximation samples residual rows or numerical channels. Joint-corner evaluation replays the causal forward on the two edited words.
+The first and selected-pair rules use the same exact interval sweep. Explicit approximation samples residual rows or numerical channels. Joint-corner evaluation replays the causal forward on the two edited words.
 
 **Migration:** remove the old Python `credit_engine` and `repair_samples` keyword arguments. Select the credit rule with `credit_order`; request statistical sampling through `backward_mode="approximate"` and `approximation_rows` / `approximation_channels`. In the C options struct, `repair_budget` is reserved and must be zero.
 

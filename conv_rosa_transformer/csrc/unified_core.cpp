@@ -60,3 +60,61 @@ ROSA_EXPORT int rosa_matching_stats(int n,const uint64_t*q,const uint64_t*k,
    catch(const std::exception&){return 3;}
    catch(...){return 3;}
 }
+
+#include "perturbation.h"
+#include "route_moment.h"
+
+// The route cache comes from rosa_training_forward. Q, K and V share the
+// same shape. Both outputs have layout [streams,3,n,bits].
+ROSA_EXPORT int rosa_perturbation(int streams,int n,int bits,const uint64_t* q,
+    const uint64_t* k,const uint8_t* v,const double* g,const double* e0,const double* e1,
+    const int32_t* lengths,const int32_t* ends,const double* direction,double* linear,
+    double* product,uint64_t* stats,int groups,const RosaTrainingOptions* options,
+    const double* qz,const double* kz,const double* vz,double* ge0,double* ge1,double trust,double moment) {
+    try {
+        if(streams<0 || groups<=0 || streams%groups || !rosa_exact::training_shape(1,1,n,bits)
+           || int64_t(n)*bits>std::numeric_limits<int>::max()/3 || !stats || bool(direction)!=bool(product))return 1;
+        if(options && (!rosa_exact::training_options(options) || direction || !std::isfinite(trust) || trust<0.
+                       || !std::isfinite(moment) || moment<0.))return 1;
+        const size_t cells=size_t(n)*bits;
+        if(!n || !streams)return 0;
+        if(!q || !k || !v || !lengths || !ends || !g || !e0 || !e1 || !linear)return 1;
+        if(options && (!qz || !kz || !vz || !ge0 || !ge1))return 1;
+        for(int s=0;s<streams;++s) {
+            size_t pos=size_t(s)*n,a=s*cells,emb=size_t(s%groups)*bits;
+            for(int t=0;t<n;++t) {
+                int len=lengths[pos+t],end=ends[pos+t];
+                if(len<0 || len>t || end < -1 || end>=t || len>end+1 || (len==0)!=(end<0))return 1;
+            }
+            rosa_differences::LocalModel model{};
+            double* out=linear+3*a;
+            if(options) {
+                model={qz+a,kz+a,vz+a,options->tau,trust/rosa_exact::train_radius(e0+emb,e1+emb,bits)};
+            }
+            rosa_differences::Stream sweep(n,bits,q+pos,k+pos,v+a,g+a,e0+emb,e1+emb,
+                direction?direction+3*a:nullptr,out,options?out:(product?product+3*a:nullptr),stats,options?&model:nullptr);
+            sweep.run(lengths+pos,ends+pos);
+            if(options) {
+                for(int t=0;t<n;++t) {
+                    const int end=ends[pos+t];
+                    for(int j=0;j<bits;++j) {
+                        const double adj=g[a+size_t(t)*bits+j];
+                        if(end<0)ge0[emb+j]+=adj;
+                        else ge1[emb+j]+=(2*int(v[a+size_t(end+1)*bits+j])-1)*adj;
+                    }
+                }
+                const double* logits[]={model.q,model.k,model.v};
+                for(int i=0;i<3;++i)for(size_t j=0;j<cells;++j) {
+                    double& d=out[i*cells+j];
+                    if(logits[i][j]>0.)d=-d;
+                }
+                if(moment)rosa_differences::add_route_moment(n,bits,q+pos,k+pos,v+a,e1+emb,g+a,moment,out);
+                if(!options->logit_mode)for(int i=0;i<3;++i)for(size_t j=0;j<cells;++j) {
+                    double& d=out[i*cells+j];
+                    if(d!=0.)d=rosa_exact::train_chain(logits[i][j],0,d,*options);
+                }
+            }
+        }
+        return 0;
+    } catch(const std::bad_alloc&) {return 2;}catch(...) {return 3;}
+}
