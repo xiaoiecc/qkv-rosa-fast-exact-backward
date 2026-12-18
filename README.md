@@ -26,9 +26,10 @@ optimizer.step()
 ## Slope-free training
 
 The new experimental layer uses complete two-bit interactions and solves
-a finite least-squares problem over simultaneous hard sign changes. It
+a finite least-squares problem over shortest directions to sign changes.
+It averages conditional retrieval predictions over entire bit planes and
 requires no slope, temperature or pair budget. Its optimum concerns the
-prediction of bit contrasts. End-to-end loss and cost depend on the task.
+prediction of feasible directions. End-to-end loss and cost depend on the task.
 
 ```python
 from conv_rosa_transformer.rank_layer import RankQKVRosa
@@ -36,7 +37,7 @@ from conv_rosa_transformer.rank_layer import RankQKVRosa
 layer = RankQKVRosa(128, 8)
 ```
 
-[Objective and proof](docs/crossings.md) · [Slope controls, paired loss and limitations](docs/crossings-results.md)
+[Objective and proof](docs/crossings.md) · [Paired results and timings](docs/plane-results.md) · [Earlier slope controls](docs/crossings-results.md)
 
 ## Complete paired training baseline
 

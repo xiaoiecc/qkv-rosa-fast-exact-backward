@@ -1,72 +1,102 @@
-"""Independent crossing, marginal and scale checks for RankQKVRosa."""
+"""Direct oracles for the Euclidean projection rule and plane conditioning."""
 import copy
+import itertools
 import unittest
 
 import numpy as np
 import torch
 
 from conv_rosa_transformer.native_training import training_forward_numpy
-from conv_rosa_transformer.perturbation import _contract
-from conv_rosa_transformer.rank_layer import RankQKVRosa, _Project, _crossings
+from conv_rosa_transformer.perturbation import _contract, _rank_credit
+from conv_rosa_transformer.rank_layer import RankQKVRosa, _Project, _exposures, _votes
 from conv_rosa_transformer.rosa_layer import NBitQKVRosa
 from tests.test_perturbation import brute
 
 
-def oracle(z, c, x):
-    # Explicitly project both ways, sampling strictly between adjacent radii.
-    out = x.new_zeros(z.size(1), x.size(1))
-    for j, col in enumerate(z.T):
-        for i, a in enumerate(x.T):
-            radii = (col[a != 0]/a[a != 0]).abs().tolist()
-            for r in radii:
-                next_r = min((v for v in radii if v > r), default=r+1)
-                delta = a*((r+next_r)/2.)
-                contrast = (col+delta > 0).double() - (col-delta > 0).double()
-                out[j, i] += c[:, j] @ contrast / contrast.abs().sum() / len(radii)
+def exposure_oracle(radius):
+    # Materialize the distribution for each individual crossing.
+    out = torch.zeros_like(radius)
+    for x, y in zip(radius, out):
+        valid = torch.isfinite(x)
+        for r in x[valid]:
+            subset = x <= r
+            y[subset] += 1./(int(subset.sum())*int(valid.sum()))
     return out
 
 
-class CrossingTest(unittest.TestCase):
-    def test_all_radii(self):
-        gen = torch.Generator().manual_seed(285)
-        for n in (0, 1, 3, 17):
-            z = torch.randint(-2, 3, (n, 4), generator=gen).double()
-            x = torch.randint(-3, 4, (n, 5), generator=gen).double()
-            x[:, 0] = 0
-            c = torch.randn(z.shape, dtype=torch.double, generator=gen)
-            torch.testing.assert_close(_crossings(z, c, x), oracle(z, c, x))
-        x = torch.tensor([[1., 2.], [2., 1.]], dtype=torch.double)
-        result = _crossings(torch.ones_like(x), torch.eye(2).double(), x)
-        torch.testing.assert_close(result, torch.tensor([[.25, .75], [.75, .25]]).double())
-        with self.assertRaises(ValueError):
-            _crossings(x, x, x[:1])
+def plane_objective(z, g, amplitude):
+    # Given the hidden part of the query, XOR it into each hidden key.
+    # Enumerate every completion, then actually retrieve the latest match.
+    q, k, v = z > 0
+    n, b = q.shape
+    objective = 0.
+    for t in range(1, n):
+        prob = 1.-(1.-2.**-b)**t
+        for j in range(b):
+            total = 0.
+            choices = 1 << (b-1)
+            for hidden in itertools.product(range(choices), repeat=t):
+                for r in range(t-1, -1, -1):
+                    if not hidden[r] and q[t, j] == k[r, j]:
+                        total += g[t] @ ((2.*v[r+1]-1)*amplitude)
+                        break
+            objective += total/(b*prob*choices**t)
+    return objective
 
-    def test_simultaneous_actions(self):
-        from itertools import product
-        # Brute-force the full signed block experiment, including a shared
-        # displacement for the first two outputs and exact threshold ties.
-        z = torch.tensor([[0., 0., 2.], [2., 2., 1.], [-1., -1., -1.]]).double()
-        c = torch.tensor([[3., 5., 7.], [0., -1., 3.], [-1., 2., -4.]]).double()
-        x = torch.tensor([[1., -1.], [1., 0.], [2., 0.]]).double()
-        result = _crossings(z, c, x, column=True)
-        for owners in ((0, 1, 2), (0, 0, 1)):
-            for i, a in enumerate(x.T):
-                radii = (z[a != 0]/a[a != 0, None]).abs().flatten().tolist()
-                samples, targets = [], []
-                for r in radii:
-                    upper = min((v for v in radii if v > r), default=r+1)
-                    for signs in product((-1., 1.), repeat=max(owners)+1):
-                        delta = a[:, None]*((r+upper)/2.)*torch.tensor(signs)[list(owners)]
-                        diff = (z+delta > 0).double() - (z-delta > 0).double()
-                        samples.append(signs)
-                        targets.append((c*diff).sum()*z.size(1)/diff.abs().sum())
-                predicted = torch.tensor(samples).double() @ torch.stack([
-                    result[[k for k, owner in enumerate(owners) if owner == j], i].sum()
-                    for j in range(max(owners)+1)])
-                residual = predicted - torch.stack(targets)
-                # Normal equations of the finite least-squares problem.
-                torch.testing.assert_close(torch.tensor(samples).double().T @ residual,
-                                           torch.zeros(max(owners)+1).double(), atol=1e-12, rtol=0.)
+
+class CrossingTest(unittest.TestCase):
+    def test_exposures(self):
+        r = torch.arange(260).double()
+        # One coarse bin can contain many different radii. Verify both
+        # extremes, adjacent binary64 keys, ties, and shrinking active sets.
+        d = torch.stack([torch.ldexp(1.+r/1024, torch.full_like(r, -700)),
+                         torch.ldexp(1.+r/1024, torch.full_like(r, 700)),
+                         1.+r*2.**-52, 2.**(r % 11), r*0.])
+        d[1, 3:] = torch.inf
+        d[3, :100] = torch.inf
+        d[4] = torch.inf
+        gen = torch.Generator().manual_seed(7432)
+        d = d[:, torch.randperm(d.size(1), generator=gen)]
+        for a in (d, d[:, :0], d[:, :7], d.flatten()[None], d[:0]):
+            torch.testing.assert_close(_exposures(a), exposure_oracle(a), rtol=1e-12, atol=1e-12)
+        for invalid in (-1., float('nan')):
+            with self.assertRaises(ValueError):
+                _exposures(torch.tensor([[invalid]]))
+
+    def test_plane_marginals(self):
+        rng = np.random.default_rng(754)
+        for n, b in ((6, 1), (5, 2), (4, 3)):
+            z = rng.integers(-1, 2, size=(3, n, b)).astype(float)
+            g, e1 = rng.normal(size=(n, b)), rng.normal(size=b)
+            _, cache, _ = training_forward_numpy(
+                *(s[None, None] for s in z), np.ones((1, b)), e1[None],
+                credit_order="first", credit_to_logit="identity")
+            local = _contract(cache, g[None, None], None, 0., symmetric=True)
+            actual = _rank_credit(cache, g[None, None])
+            expected = np.empty_like(z)
+            for idx in np.ndindex(z.shape):
+                plus, minus = z.copy(), z.copy()
+                plus[idx], minus[idx] = 1., -1.
+                expected[idx] = .5*(plane_objective(plus, g, e1)-plane_objective(minus, g, e1))
+            for i in range(3):
+                np.testing.assert_allclose(actual[i]-local[i], expected[i][None, None], atol=1e-12)
+            for i in (3, 4):
+                np.testing.assert_array_equal(actual[i], local[i])
+
+    def test_rotation_and_zero_directions(self):
+        gen = torch.Generator().manual_seed(614)
+        h, w, c, a = [torch.randn(shape, generator=gen, dtype=torch.double)
+                      for shape in ((10, 6), (12, 6), (10, 12), (6, 6))]
+        h[0] = 0.
+        w[1] = 0.
+        rotation = torch.linalg.qr(a).Q
+        z = h @ w.T
+        dx, dw = _votes(h, w, z, c, None, True)
+        dh, du = _votes(h @ rotation, w @ rotation, z, c, None, True)
+        torch.testing.assert_close(dx @ rotation, dh)
+        torch.testing.assert_close(dw @ rotation, du)
+        a, b = _votes(h*0., w*0., z*0., c, None, True)
+        self.assertFalse(a.any() or b.any())
 
     def test_shared_qk_and_input(self):
         gen = torch.Generator().manual_seed(480)
@@ -76,18 +106,30 @@ class CrossingTest(unittest.TestCase):
         c = [torch.randn(s.shape, generator=gen, dtype=torch.double) for s in z]
         torch.autograd.backward(z, c)
         with torch.no_grad():
-            h = x.flatten(0, 1)
-            affine = torch.cat((torch.cat((w, w, u)), torch.cat((b, b, v))[:, None]), 1)
-            joined = torch.cat(z, -1).flatten(0, 1)/affine.norm(dim=1)
-            votes = torch.cat(c, -1).flatten(0, 1)
-            h = torch.cat([h, torch.ones(len(h), 1)], 1)
-            a, d, f = _crossings(joined, votes, h, column=True).chunk(3)
+            h, weights = x.flatten(0, 1), torch.cat((w, w, u))
+            vals, votes = (torch.cat(a, -1).flatten(0, 1) for a in (z, c))
+            act = torch.zeros_like(h)
+            for s in range(len(h)):
+                moves = -vals[s, :, None]*weights/weights.square().sum(1)[:, None]
+                radii = moves.norm(dim=1)
+                for radius in radii:
+                    prefix = radii <= radius
+                    normals = torch.nn.functional.normalize(weights[prefix])
+                    act[s] += (votes[s, prefix] @ normals)/(len(weights)*int(prefix.sum()))
+            torch.testing.assert_close(x.grad, act.reshape_as(x))
+            h = torch.cat((h, torch.ones(len(h), 1)), 1)
+            affine = torch.cat((weights, torch.cat((b, b, v))[:, None]), 1)
+            # Construct each shortest displacement explicitly.
+            moves = -vals[:, :, None]*h[:, None, :]/h.square().sum(1)[:, None, None]
+            radii = moves.norm(dim=2)/affine.norm(dim=1)
+            acc = torch.zeros_like(affine)
+            for r in radii.flatten():
+                prefix = radii <= r
+                acc += ((votes*prefix).T @ torch.nn.functional.normalize(h))/(len(h)*int(prefix.sum()))
+            a, d, f = acc.chunk(3)
             for expected, weight, bias in [(a+d, w, b), (f, u, v)]:
                 torch.testing.assert_close(weight.grad, expected[:, :-1])
                 torch.testing.assert_close(bias.grad, expected[:, -1])
-            inputs = [torch.cat(a, -1).flatten(0, 1).T for a in (z, c)]
-            expected = oracle(*inputs, torch.cat((w, w, u)))
-            torch.testing.assert_close(x.grad, expected.reshape_as(x))
 
     def test_pair_marginals(self):
         rng = np.random.default_rng(603)

@@ -36,128 +36,187 @@ reversed sign. After the AdamW step, 2.45% of the bits and 16.56% of the
 selected endpoints differed on the original batch. This amplification is
 task dependent. On short retrieval no first-step endpoints differed.
 
-## Bit credit without a logit scale
+## Bit credit from the hard operator
 
-Fix the downstream output adjoint. For one output row let $d_i$ and
-$H_{ij}$ be its [physical flip differences](complete-pairs.md). For bit
-$i$ take the other members $J_i$ of all its nonzero mixed entries **on
-this row**. Include both orders of every such pair. The unique least
-squares prediction of the marginal of $i$ on this set is
+The exact [pair kernel](complete-pairs.md) computes single changes $d_i$
+and mixed differences $H_{ij}$ for each output row, with the output
+adjoint frozen. For bit $i$ average its marginal in both orders of every
+pair with nonzero mixed response on this row. This is the least-squares
+fit to those observations. With $J_i=\{j:H_{ij}\ne0\}$ it gives
 
 $$
 m_i=d_i+\frac{1}{2|J_i|}\sum_{j\in J_i}H_{ij}.
 $$
 
-The two observations per partner are $d_i$ and $d_i+H_{ij}$. For an
-isolated bit the sole observation is $d_i$. This averages two-player
-marginals, with no claim of computing the Shapley value of a larger game.
-Use the nonzero entries of the binary64 calculation. Sum across rows and
-orient by $1-2\mathbf1[z_i>0]$ to give the score for increasing the bit.
+Use just $d_i$ for an isolated bit. Sum over rows and orient the result by
+$1-2\mathbf{1}[z_i>0]$. This uses the real longest-suffix operator.
+A limitation is immediate. With one possible key three bits away,
+neither a single nor a double flip can retrieve its payload.
 
-Add the [causal one-symbol moment](complete-pairs.md#a-global-signal-for-higher-order-barriers)
-in its original signed-coordinate convention. This fixed surrogate supplies
-information even at Hamming distance three. The choice to sum the two
-signals with unit coefficients is a modeling choice. It is outside the
-optimality theorem below. All subsequent calculations hold for **any**
-fixed vector of resulting bit scores $c$. Only hard forward values supply
-embedding and readout gradients.
+## Higher-order competition via conditional expectation
 
-## A finite joint prediction problem
+Consider last-symbol retrieval with zero null and fixed signed payloads
+$v_s$. Key $s-1$ supplies payload $s$ to query $t$ for $1\le s\le t$.
+Under independent fair Q and K bits reveal **one entire bit plane** $i$
+of both streams. Conditional on the full query, the agreeing keys match
+independently with probability $p=2^{1-b}$. The distribution is independent
+of the unrevealed query bits, so the same calculation holds given just the
+plane. A disagreeing key cannot match.
 
-Stack Q, K and V into $M=3C$ output channels. There are $S=BT$ rows.
-Append a constant feature for bias. For output $i$ write its affine weight
-row as $w_i$ and put $b_i=\|w_i\|_2$ (use 1 for the identically zero row).
-Consider a whole input-feature column $j$ at once. Give each distinct
-parameter in that column a sign $\epsilon_{p(i)}$ and compare two actions
+For sign $h$, define
 
 $$
- w_{ij}^{\pm}=w_{ij}\pm r b_i\epsilon_{p(i)}.
+P^h_{t,i}=\sum_{s\le t} [k_{s-1,i}=h] v_s
+  \prod_{s<r\le t}(1-p[k_{r-1,i}=h]).
 $$
 
-A shared Q/K projection uses the same sign and row norm. This is an
-experiment in relative coordinates. The actual gradient slot stores a
-score for the action, with no division by a small parameter norm.
-
-Every pair $(s,i)$ with $x_{sj}\ne0$ supplies one event at
-$r_{si}=|z_{si}/b_i|/|x_{sj}|$. Let $N$ be the number of events. Take
-one observation per event, evaluating just beyond its radius, before
-the next distinct radius. The inclusive prefix $P_r$ contains $k_r$
-events. All ties move together, including events at zero. The exact
-difference of the two projected **binary** outputs at $(s,i)$ is
+Then $pP^{q_{t,i}}_{t,i}$ is the exact conditional mean of the retrieved
+payload and minimizes expected squared prediction error given the plane.
+The product retains interactions among arbitrarily many competing
+candidates, including the suppression of an earlier key by later keys.
+Only the bin $h=k_{t-1,i}$ changes on insertion, via
 
 $$
-\mathbf1[(s,i)\in P_r]\,\operatorname{sgn}(x_{sj})\,\epsilon_{p(i)} .
+P^h_{t,i}=P^h_{t-1,i}+(v_t-pP^h_{t-1,i}).
 $$
 
-This follows by comparing $z_{si}\pm r b_i\epsilon_{p(i)}x_{sj}$ with zero.
-We score the contrast against $c$, divided by the number of changed bits
-per output channel. Thus the target for the joint signed action is
+Average the conditional means over the $b$ possible planes and divide by
+the **unconditional** nonempty probability $\pi_t=1-(1-2^{-b})^t$.
+Writing $A_0=0$ and $A_t=1+(1-2^{-b})A_{t-1}$ gives $\pi_t=pA_t/2$ and
 
 $$
-Y(r,\epsilon)=\frac{M}{k_r}
-\sum_{(s,i)\in P_r}\epsilon_{p(i)}\operatorname{sgn}(x_{sj})c_{si}.
+M_t=\frac{2}{bA_t}\sum_i P^{q_{t,i}}_{t,i}.
 $$
 
-Equal weight per reachable bit and normalization by $k_r/M$ specify the
-risk. They allow comparison between small and large moves. No assumption
-is made about how frequently AdamW visits each radius.
+There is no division at $t=0$. The recurrence remains usable for 64-bit
+words where evaluating $\pi_t$ by subtraction would round it to zero.
 
-**Theorem.** Over all radii with event multiplicity and all joint sign
-assignments, the unique minimizer of
-$R(u)=\mathbb E[(Y-\epsilon^\top u)^2]$ is
+**Relation to the previous moment.** Expand in the sign products
+$u_s=q_{t,i}k_{s-1,i}$. Since $[q_{t,i}=k_{s-1,i}]=(1+u_s)/2$, writing
+$\rho=2^{-b}$ gives the exact expansion for one plane before normalization
 
 $$
-u_p^*=\frac{M}{N}\sum_{\text{events }e}
-\frac{\sum_{(s,i)\in P_{r_e},\ p(i)=p}\operatorname{sgn}(x_{sj})c_{si}}{k_{r_e}} .
+\sum_{s=1}^t \rho (1+u_s)v_s
+      \prod_{r=s+1}^t (1-\rho-\rho u_r).
 $$
 
-**Proof.** Opposite signs cancel in pairs, so
-$\mathbb E[\epsilon\epsilon^\top]=I$. Expanding the square gives
-$u^*=\mathbb E[\epsilon Y]$ and
-$R(u)-R(u^*)=\|u-u^*\|_2^2$. This holds for each column, hence for their
-summed risk, and for every $c$ simultaneously. For $N=0$ define the target
-as zero for every sign. The optimal scores vanish. Under a fixed Euclidean
-budget on the linear predictor, the minimizing direction is $-u^*/\|u^*\|$
-when nonzero. The reported experiments feed scores to AdamW.
+Keeping just the constant and terms linear in $u$ gives precisely the
+[earlier one-symbol moment](complete-pairs.md#a-global-signal-for-higher-order-barriers)
+after averaging and normalization. The new calculation retains the entire
+product at the same asymptotic cost. Cross-plane interactions and longer
+suffixes are outside this conditional model. The real pair calculation
+still uses every bit and all suffix lengths.
 
-**Computation.** Sort the column's events once. Visit equal-radius groups
-in reverse. For a group occupying ranks $l+1,\ldots,k$ add $(k-l)/k$
-to a running sum. Multiply each member's signed score by this sum and
-accumulate by output, then multiply by $M/N$. This exchanges the two
-sums in the theorem. Autograd sums contributions to a tied parameter.
-There is no enumeration of signs or repeated ROSA forward.
+### Reverse calculation
 
-For an input activation $x_{sj}$ there is only one physical parameter,
-affecting every output at that token together. Its event radii are
-$|z_{si}/w_{ij}|$ with zero sensitivities omitted. Use the same contrast
-per changed bit, with a single action sign and one prefix sum of
-$\operatorname{sgn}(w_{ij})c_{si}$. Its normalization is $1/k_r$.
+For each plane store both pre-update innovations
+$\eta^h_t=v_t-pP^h_{t-1,i}$. Put $a_t=g_t/(bA_t)$ where $g_t$ is the
+output adjoint. The Q score is $(P^+_{t,i}-P^-_{t,i})^\top a_t$.
+In reverse time add $a_t$ into the accumulator $B^{q_{t,i}}$.
+The K score for position $t-1$ is
 
-For the projection alone the sorting cost is
-$O((C+1)SM\log(2+SM)+SCM\log(2+M))$ with $O(SM+CM)$ workspace.
-The [pair sweep](complete-pairs.md) has its own cost. The projection work
-can dominate dense layers. The CPU code sorts binary64 radii and rejects
-nonfinite or underflowed nonzero ratios. It uses the same algorithm for
-random inputs and repeated patterns.
+$$
+(B^+)^\top\eta^+_t-(B^-)^\top\eta^-_t.
+$$
 
-## Scope
+The V score is incremented by $2\,\mathrm{emb}_1\odot B^{k_{t-1,i}}$.
+Finally multiply the selected accumulator by $1-p$. Each variable occurs
+at most once per product term. Consequently these are the exact centered
+differences (positive minus negative, divided by two) of the signed
+carrier against the frozen adjoint. Tests enumerate completions of the
+hidden bits and re-run latest-match retrieval independently.
 
-* Positive rescaling of any affine output row leaves the hard signs, both
-  sets of radii and the backward scores invariant in exact arithmetic.
-  Powers-of-two tests check exact equality in binary64. This does not
-  imply invariant trajectories under additive AdamW steps.
-* A scalar derivative cannot represent this map. Take two inputs $(1,2)$
-  and $(2,1)$ and identical output rows $(1/3,1/3)$, with no bias. Each
-  channel has logits $(1,1)$. The two column scores use sample weights
-  $(1/4,3/4)$ and $(3/4,1/4)$. For sample one this would require a common
-  multiplier of both $1/4$ and $3/8$.
-* The projection contrast is exact for the frozen additive bit scores.
-  It does not re-evaluate the nonlinear network on every joint action.
-  A universal optimum for training loss cannot follow from a local VJP.
-  At binary output $y=0$, $(1-y)^2$ and $(1-y)^2+2y^2$ have identical values
-  and derivatives. Flipping to 1 helps the first and hurts the second.
-* This rule depends on the batch and on active interactions. Splitting
-  batches or losses can change scores. It supports first-order autograd
-  only. Use a single backward call for a combined loss.
+The additional signal costs $O(Tb^2)$ time and $O(Tb+b)$ space per stream.
+Add it to the oriented pair score to form $c$. The equal combination of
+the two scores, zero-null surrogate and fair-bit prior are modeling
+choices. The optimality of the individual conditional means gives no
+optimality guarantee for this combination. The embeddings and readout
+receive only their actual hard-forward adjoints.
 
-See [paired results and commands](crossings-results.md).
+## One distance per projected bit
+
+Stack Q/K/V into $M=3C$ outputs over $S=BT$ tokens. Append a constant
+feature to $x_s$ and bias to $w_i$ when present. For a bit with logit
+$z_{si}$, the smallest displacement of the whole affine row reaching
+the boundary solves
+
+$$
+\min_\delta \|\delta\|_2^2 \quad
+\text{subject to}\quad x_s^\top \delta=-z_{si}.
+$$
+
+By orthogonal projection its solution is $-z_{si}x_s/\|x_s\|^2$.
+The unit normal pointing toward the positive side is
+$n_s=x_s/\|x_s\|$. Thus the first relative radius at which the bit is
+reachable is $r_{si}=|z_{si}|/(\|w_i\|\|x_s\|)$. A zero row has radius
+zero on nonzero inputs. Zero feature vectors give no reachable event.
+
+Each reachable bit contributes its own distance as a threshold. At that
+threshold take the mean of all reachable credit-weighted unit normals,
+placing each in its output block, with normalization per output channel.
+If $e$ denotes an event, $P_e=\{(s,i):r_{si}\le r_e\}$ and $k_e=|P_e|$,
+then the block target is
+
+$$
+Y_i(e)=\frac{M}{k_e}\sum_{s:(s,i)\in P_e}c_{si} n_s .
+$$
+
+This target records individually reachable directions. Different tokens
+can require incompatible moves of the same row. The predictor makes no
+claim that one displacement realizes the whole set.
+
+**Theorem.** For $N$ reachable events the unique constant prediction
+minimizing $R(U)=N^{-1}\sum_e\|U-Y(e)\|_F^2$ is
+
+$$
+U^*= M (C_{\rm bit}\odot E)^\top \widehat X,\qquad
+E_{si}=\frac{1}{N}\sum_{e:r_e\ge r_{si}}\frac{1}{k_e},
+$$
+
+where $\widehat X$ has rows $n_s$ and $C_{\rm bit}$ holds the scores $c$.
+For tied projections add the targets in each shared block first.
+Indeed, interchanging the two sums gives $U^*=\mathbb E[Y]$, so expanding
+the square gives $R(U)-R(U^*)=\|U-U^*\|_F^2$. For an empty set define
+the sole observation to be zero.
+
+For the input update consider one token at a time. Remove the bias
+component from $w_i$, giving $\bar w_i$. The minimum activation
+displacement is $|z_{si}|/\|\bar w_i\|$, with normal
+$\bar w_i/\|\bar w_i\|$. Skip constant channels. There is one input
+vector per token, so apply the same expectation with a single target
+block and no $M$ multiplier. This gives a second matrix multiplication.
+The two regressions use different populations, directions and distances.
+There is no common elementwise sign derivative or fitted temperature.
+
+## Cost and invariances
+
+One global ordering and one ordering per token replace an ordering per
+feature. Scan tied groups from largest to smallest radius. A group
+occupying ranks $l+1$ through $k$ contributes $(k-l)/k$ to the running
+sum for every member of that group and every smaller event. Divide by
+$N$ once. A monotone coarse partition spreads nonnegative binary64 keys.
+The exact radius determines ties and order inside each bin. Radix
+refinement fixes at least one additional byte per level, with bounded
+insertion work on small leaves. All events can occupy the same bin without
+changing the linear fixed-word bound. The bucket map has no effect on
+the mathematical weighting.
+
+Ordering takes $O(SM)$ work, followed by $O(SMC)$ dense arithmetic and
+$O(SM+CM)$ storage. The [complete pair engine](complete-pairs.md) has a
+separate cost. Neither the order bound nor the two matrix products imply
+a linear bound for arbitrary hard streams.
+
+An orthogonal change of feature basis preserves the distances and rotates
+the corresponding votes. Independent positive rescaling of projected
+rows leaves the scores unchanged in exact arithmetic. AdamW need not
+preserve either property over a training trajectory. Batch partitioning,
+finite precision near equal thresholds and splitting loss terms can affect
+results. Use a combined loss and one backward call.
+
+The new risk differs from the previous [coordinate-column experiment](https://github.com/xiaoiecc/qkv-rosa-fast-exact-backward/blob/bf0afabf133c05131bd8118e6c5279aa7dec12e0/docs/crossings.md).
+Both are local regression problems. A global guarantee on training loss
+cannot follow from a local VJP. At binary output $y=0$, $(1-y)^2$ and
+$(1-y)^2+2y^2$ have identical values and derivatives, yet a flip to 1
+helps one loss and hurts the other.
+
+See [paired results, timings and limitations](plane-results.md).

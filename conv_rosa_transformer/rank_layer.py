@@ -11,24 +11,46 @@ from .rosa_core import _library
 from .rosa_layer import _HardQKVRosaFn
 
 
-def _crossings(z, credit, sensitivity, *, column=False):
-    """Mean signed credit per crossed bit at all reachable thresholds."""
-    if (z.ndim != 2 or z.shape != credit.shape or sensitivity.ndim != 2
-            or z.size(0) != sensitivity.size(0)):
-        raise ValueError("expected logits and credits [N,M], sensitivities [N,D]")
-    sizes = (*z.shape, sensitivity.size(1))
-    if max(sizes) >= 2**31:
-        raise ValueError("projection dimensions exceed the native int32 range")
-    args = [v.detach().to(device="cpu", dtype=torch.float64).contiguous()
-            for v in (z, credit, sensitivity)]
-    out = torch.empty(sizes[1:], dtype=torch.float64, device="cpu")
-    fn = _library().rosa_column_crossings if column else _library().rosa_crossings
-    fn.argtypes = [ctypes.c_int]*3 + [ctypes.c_void_p]*4
+def _exposures(radius):
+    """One independent distribution over reachable crossings per row."""
+    if radius.ndim != 2 or max(radius.shape) >= 2**31:
+        raise ValueError("expected a matrix with int32 dimensions")
+    r = radius.detach().to(device="cpu", dtype=torch.float64).contiguous()
+    out = torch.empty_like(r)
+    fn = _library().rosa_exposures
+    fn.argtypes = [ctypes.c_int]*2 + [ctypes.c_void_p]*2
     fn.restype = ctypes.c_int
-    code = fn(*sizes, *(v.data_ptr() for v in args), out.data_ptr())
-    if code:
-        raise RuntimeError(f"crossing sweep failed with code {code}")
-    return out.to(sensitivity)
+    if fn(*r.shape, r.data_ptr(), out.data_ptr()):
+        raise ValueError("crossing radii must be nonnegative")
+    return out
+
+
+def _unit(rows):
+    norm = rows.norm(dim=1, keepdim=True)
+    scale = torch.where(norm > 0, norm, 1.)
+    return rows/scale, scale, norm == 0
+
+
+def _votes(h, w, z, credit, bias, input_grad):
+    """Whole-row and per-token normal displacements in Euclidean geometry."""
+    dx = None
+    if input_grad:
+        # An activation can move the logits at this token together. Its
+        # sensitivity excludes bias. A constant channel cannot move.
+        unit, scale, zero = _unit(w)
+        distance = (z.abs()/scale.T).masked_fill(zero.T, torch.inf)
+        dx = (_exposures(distance)*credit) @ unit
+    if bias is not None:
+        h = torch.cat((h, h.new_ones((len(h), 1))), dim=1)
+        w = torch.cat((w, bias[:, None]), dim=1)
+    # A shared row can move any token with nonzero feature vector. A zero
+    # weight row has boundary distance zero for each reachable token.
+    unit, magnitude, zero = _unit(h)
+    scale = _unit(w)[1]
+    distance = (z.abs()/(magnitude*scale.T)).masked_fill(zero, torch.inf)
+    exposure = _exposures(distance.reshape(1, -1)).reshape_as(z)
+    dw = ((exposure*credit)*z.size(1)).T @ unit
+    return dx, dw
 
 
 class _Project(torch.autograd.Function):
@@ -43,26 +65,20 @@ class _Project(torch.autograd.Function):
     def backward(ctx, *credits):
         x, *saved = ctx.saved_tensors
         weights, biases = saved[:3], saved[3:6]
-        z, votes = (torch.cat(seq, dim=-1).flatten(0, 1) for seq in (saved[6:], credits))
-        h, w = x.flatten(0, 1), torch.cat(weights)
-        dx = None
-        if ctx.needs_input_grad[0]:
-            # A single activation moves every Q/K/V channel at this token.
-            dx = _crossings(z.T, votes.T, w).reshape_as(x).to(x)
-        affine = w
-        if biases[0] is not None:
-            h = torch.cat((h, h.new_ones((len(h), 1))), dim=1)
-            affine = torch.cat((w, torch.cat(biases)[:, None]), dim=1)
-        # Measure displacement in each output's own units. An identically
-        # zero row crosses at radius zero for every nonzero sensitivity.
-        norm = affine.double().norm(dim=1)
-        relative = z.double()/torch.where(norm > 0, norm, torch.ones_like(norm))
-        scores = _crossings(relative, votes, h, column=True)
-        # Tied Q/K share the same displacement sign. Their coefficients add
-        # by linearity, which autograd does on the shared leaf.
-        dw = scores[:, :x.size(-1)].chunk(3)
-        db = scores[:, -1].chunk(3) if biases[0] is not None else (None,)*3
-        return dx, *dw, *db
+
+        def matrix(values, dim):
+            return torch.cat(values, dim=dim).to(device="cpu", dtype=torch.float64)
+
+        z = matrix(saved[6:], -1).flatten(0, 1)
+        votes = matrix(credits, -1).flatten(0, 1)
+        h = x.flatten(0, 1).to(device="cpu", dtype=torch.float64)
+        w = matrix(weights, 0)
+        bias = matrix(biases, 0) if biases[0] is not None else None
+        dx, scores = _votes(h, w, z, votes, bias, ctx.needs_input_grad[0])
+        # Tied Q/K rows contribute both sets of bit votes to one leaf.
+        dw = scores[:, :x.size(-1)].to(weights[0]).chunk(3)
+        db = scores[:, -1].to(biases[0]).chunk(3) if bias is not None else (None,)*3
+        return (None if dx is None else dx.reshape_as(x).to(x)), *dw, *db
 
 
 class RankQKVRosa(nn.Module):

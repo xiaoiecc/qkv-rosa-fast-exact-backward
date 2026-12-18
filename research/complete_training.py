@@ -99,7 +99,7 @@ def criterion(pred, target, task):
     return tasks.loss_value(pred, target, task)
 
 
-def train(task, seed, order, data, valid):
+def train(task, seed, order, data, valid, checkpoint=None):
     torch.manual_seed(seed)
     model = make_model(task, order)
     opt = torch.optim.AdamW(model.parameters(), lr=.005 if task.startswith("copy_lm") else .017)
@@ -111,6 +111,8 @@ def train(task, seed, order, data, valid):
         losses.append(loss.detach().item())
         loss.backward()
         opt.step()
+        if checkpoint is not None and len(losses) >= 20 and len(losses) % 10 == 0:
+            checkpoint(len(losses), sum(losses[-15:])/15, time.perf_counter() - start)
     elapsed = time.perf_counter() - start
     with torch.no_grad():
         pred = model.eval()(valid[0])

@@ -1,6 +1,6 @@
 # Crossing-order experiments
 
-[Algorithm, optimality and limits](crossings.md)
+These are historical measurements of [the coordinate-column rule at bf0afab](https://github.com/xiaoiecc/qkv-rosa-fast-exact-backward/tree/bf0afabf133c05131bd8118e6c5279aa7dec12e0). Run these commands at that revision. The current layer has [separate measurements](plane-results.md).
 
 Seeds 1001–1012 were held back until the cross-channel rule was fixed.
 Across these 252 CPU runs, mean training loss, mean last-15 loss and
