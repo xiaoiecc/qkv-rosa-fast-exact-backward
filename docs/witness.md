@@ -1,5 +1,7 @@
 # Contracting joint perturbations of QKV suffix matches
 
+[Follow-up: true hard winners under correlated XOR masks](shift.md)
+
 [Native implementation](../conv_rosa_transformer/csrc/witness.h) · [Layer](../conv_rosa_transformer/rank_layer.py) · [Physical enumeration](../tests/test_witness.py) · [Dense oracle](../tests/cpp/witness.cpp) · [Previous pair objective](competition.md)
 
 The research goal is to start with a **joint distribution of physical

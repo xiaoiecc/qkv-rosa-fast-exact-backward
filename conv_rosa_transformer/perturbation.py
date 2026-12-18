@@ -111,3 +111,33 @@ def witness_credit_numpy(cache, grad_y):
         raise RuntimeError(f"witness contraction failed with code {code}")
     stats = dict(zip(("equal_blocks", "neighbor_blocks"), map(int, counts)))
     return out[:, :, 0], out[:, :, 1], out[:, :, 2], ge0, ge1, stats
+
+
+def shift_credit_numpy(cache, grad_y):
+    """Sign scores for the shared-shift distribution, plus hard embedding adjoints.
+
+    Uses a hard first-order training cache with identity bit coordinates.
+    The returned Q/K/V arrays are in [batch, group, time, bit] order.
+    Each relative shift uses its actual hard winner. The projected
+    training rule is nonlinear in grad_y. See docs/shift.md.
+    """
+    if not isinstance(cache, TrainingCache):
+        raise TypeError("cache must come from training_forward_numpy")
+    if cache.approximation is not None or cache.options.credit_order != 1 or not cache.options.logit_mode:
+        raise ValueError("shift credit requires an exact first-order cache with identity mapping")
+    grad = _array(grad_y, np.float64)
+    if grad.shape != cache.q_logits.shape or not np.isfinite(grad).all():
+        raise ValueError("grad_y must be finite and match cached logits")
+    batch, groups, n, bits = grad.shape
+    out = np.zeros((batch, groups, 3, n, bits), dtype=np.float64)
+    ge0, ge1 = np.zeros_like(cache.emb0), np.zeros_like(cache.emb1)
+    counts = np.zeros(2, dtype=np.uint64)
+    fn = _library().rosa_shift_credit
+    fn.argtypes = [ctypes.c_int]*4 + [ctypes.c_void_p]*11
+    fn.restype = ctypes.c_int
+    arrays = (cache.q, cache.k, cache.v_bits, grad, cache.emb0, cache.emb1, cache.routes, out, ge0, ge1, counts)
+    code = fn(batch*groups, groups, n, bits, *_pointers(arrays))
+    if code:
+        raise RuntimeError(f"shift contraction failed with code {code}")
+    stats = dict(zip(("difference_hits", "winner_changes"), map(int, counts)))
+    return out[:, :, 0], out[:, :, 1], out[:, :, 2], ge0, ge1, stats

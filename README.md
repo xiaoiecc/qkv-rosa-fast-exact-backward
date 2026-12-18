@@ -23,6 +23,43 @@ optimizer.step()
 
 [从四次方朴素做法开始的中文教程](ALGORITHM.zh-CN.md) · [English derivation](ALGORITHM.md) · [Formal proof](docs/subquadratic-proof.md)
 
+## Joint perturbations of hard winners
+
+```python
+from conv_rosa_transformer.rank_layer import ShiftQKVRosa
+
+layer = ShiftQKVRosa(128, 8)
+```
+
+This research layer resolves the actual hard winner for each shared XOR
+perturbation. Adjacent word differences let all relative masks use one
+index. Its backward differentiates the probabilities with the current
+discrete decoder fixed. It projects the routing signal on consecutive
+reads and retains the original hard embedding adjoints. Pass the combined
+loss through one backward call. The projection is nonlinear in the
+upstream signal. There is no slope, training-time sampling or fallback
+to the other training rules.
+
+For independent uniform Q and K at fixed bit width, the cached score
+calculation has expected time $O(T\log(2T))$ and linear auxiliary
+space. Highly repetitive inputs can still take quadratic time.
+Across 24 random shapes on one CPU thread, geometric mean speedup was
+1.29× over Witness and 8.88× over Rank. These methods train with
+different objectives.
+
+Across 32 seeds on each of seven synthetic tasks, mean validation
+loss was lower on seven tasks against the standard Soft VJP formula,
+five against narrow Soft and two against Witness. Dense retrieval lost
+to standard Soft on the replication cohort. On held-out C++ source,
+Shift had higher mean validation loss than Soft (2.3830 vs 2.3783
+nats per byte). Existing public defaults and exact physical flip APIs
+remain unchanged.
+
+[Joint law, proof and experiments](docs/shift.md) · [Reproducible study](research/benchmark_shift.py)
+
+<details>
+<summary>Earlier training objectives and measurements</summary>
+
 ## Joint perturbations across all suffix lengths
 
 ```python
@@ -139,6 +176,8 @@ The first and selected-pair rules use the same exact interval sweep. Explicit ap
 **Migration:** remove the old Python `credit_engine` and `repair_samples` keyword arguments. Select the credit rule with `credit_order`; request statistical sampling through `backward_mode="approximate"` and `approximation_rows` / `approximation_channels`. In the C options struct, `repair_budget` is reserved and must be zero.
 
 **Complete evaluation includes every term, but does not prescribe the old floating-point reduction order.** String comparisons, causality, and longest/latest ties are exact. Binary64 grouping and FFT introduce rounding. Switching the verified cache on and off within this engine leaves numerical outputs bitwise identical; explicitly approximate mode adds sampling error. The [numerical contract](docs/algorithm-reference.md) distinguishes these cases.
+
+</details>
 
 ## Backward speed and memory
 

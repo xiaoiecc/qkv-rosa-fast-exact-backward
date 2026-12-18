@@ -129,3 +129,14 @@ class WitnessQKVRosa(RankQKVRosa):
     """
 
     _rule = "witness"
+
+
+class ShiftQKVRosa(RankQKVRosa):
+    """Hard QKV-ROSA with one shared-shift winner distribution.
+
+    Sign credits integrate over shifts with the current decoder fixed.
+    Pass each loss's combined adjoint in a single backward call because
+    the routing projection is nonlinear. See docs/shift.md.
+    """
+
+    _rule = "shift"

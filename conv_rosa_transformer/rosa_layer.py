@@ -15,10 +15,10 @@ import torch.nn as nn
 from torch.autograd.function import once_differentiable
 
 if __package__:
-    from .perturbation import complete_backward_numpy, _rank_credit, witness_credit_numpy
+    from .perturbation import complete_backward_numpy, _rank_credit, witness_credit_numpy, shift_credit_numpy
     from .native_training import make_options, make_approximation_options, _training_forward_owned, training_backward_numpy
 else:
-    from perturbation import complete_backward_numpy, _rank_credit, witness_credit_numpy
+    from perturbation import complete_backward_numpy, _rank_credit, witness_credit_numpy, shift_credit_numpy
     from native_training import make_options, make_approximation_options, _training_forward_owned, training_backward_numpy
 
 
@@ -61,6 +61,7 @@ class _HardQKVRosaFn(torch.autograd.Function):
         if ctx.margin:
             native_config["credit_to_logit"]="identity"
         ctx.rank=native_config.pop("rank",False)
+        ctx.shift=native_config.pop("shift",False)
         ctx.witness=native_config.pop("witness",False)
         ctx.complete=native_config.pop("complete",False)
         ctx.moment=native_config.pop("moment_weight",0.)
@@ -88,7 +89,9 @@ class _HardQKVRosaFn(torch.autograd.Function):
         if not np.isfinite(gy).all():
             # Let a normal GradScaler detect overflow and skip the update.
             return tuple(torch.full_like(z,float("nan")) for z in (q,k,v,emb0,emb1))+(None,)*3
-        if ctx.witness:
+        if ctx.shift:
+            grads=shift_credit_numpy(ctx.cache,gy)
+        elif ctx.witness:
             grads=witness_credit_numpy(ctx.cache,gy)
         elif ctx.rank:
             grads=_rank_credit(ctx.cache,gy)

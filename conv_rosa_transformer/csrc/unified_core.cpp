@@ -265,3 +265,46 @@ ROSA_EXPORT int rosa_witness_credit(int streams,int groups,int n,int b,
         return 0;
     } catch(const std::bad_alloc&) {return 2;}catch(...) {return 3;}
 }
+
+#include "shift.h"
+
+// Per-stream bit scores for the shared-shift law. Output and
+// embedding buffers are zero initialized by the caller.
+ROSA_EXPORT int rosa_shift_credit(int streams,int groups,int n,int b,
+    const uint64_t* q,const uint64_t* k,const uint8_t* v,const double* g,
+    const double* empty,const double* amplitude,const int32_t* ends,double* out,double* ge0,
+    double* ge1,uint64_t* counts) {
+    try {
+        if(!rosa_exact::training_shape(1,groups,n,b) || streams<0 ||
+           streams%groups || !counts)return 1;
+        if(!n || !streams)return 0;
+        if(!q || !k || !v || !g || !empty || !amplitude || !ends || !out || !ge0 || !ge1)return 1;
+        // Shift scores access the cached ends in the worker loop.
+        for(int s=0;s<streams;s++)for(int t=0;t<n;t++){
+            const size_t i=size_t(s)*n+t;
+            if(ends[i] < -1 || ends[i]>=t || (b<64 && ((q[i]|k[i])>>b)))return 1;
+        }
+        const size_t m=size_t(n)*b;
+        struct Stats { uint64_t value[2]{}; };
+        std::vector<Stats> work(streams);
+        rosa_differences::distribute(rosa_differences::thread_count(n,streams),streams,[&](int s){
+            const size_t pos=size_t(s)*n,base=pos*b,emb=size_t(s%groups)*b;
+            rosa_shift::run(n,b,q+pos,k+pos,v+base,g+base,empty+emb,amplitude+emb,ends+pos,
+                              out+3*base,work[s].value);
+        });
+        // Embeddings receive only the unmodified hard read's gradient.
+        for(int s=0;s<streams;s++){
+            const size_t base=size_t(s)*m,emb=size_t(s%groups)*b;
+            for(int j=0;j<2;j++)counts[j]+=work[s].value[j];
+            for(int t=0;t<n;t++){
+                int r=ends[size_t(s)*n+t];
+                for(int j=0;j<b;j++){
+                    double a=g[base+t*b+j];
+                    if(r<0)ge0[emb+j]+=a;
+                    else ge1[emb+j]+=a*(2*v[base+(r+1)*b+j]-1);
+                }
+            }
+        }
+        return 0;
+    } catch(const std::bad_alloc&) {return 2;}catch(...) {return 3;}
+}

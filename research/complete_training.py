@@ -15,7 +15,7 @@ from torch.nn.functional import pad
 
 import training_round_tasks as tasks
 from conv_rosa_transformer.rosa_layer import NBitQKVRosa
-from conv_rosa_transformer.rank_layer import RankQKVRosa, WitnessQKVRosa
+from conv_rosa_transformer.rank_layer import RankQKVRosa, ShiftQKVRosa, WitnessQKVRosa
 
 
 def soft_carrier(q, k, v, width=1.):
@@ -62,6 +62,7 @@ class NarrowSoft(SoftReference):
 
 CONFIGS = {
     "rank": (RankQKVRosa, {}),
+    "shift": (ShiftQKVRosa, {}),
     "witness": (WitnessQKVRosa, {}),
     "first": (NBitQKVRosa, dict(credit_order="first")),
     "second": (NBitQKVRosa, dict(credit_order="second")),
