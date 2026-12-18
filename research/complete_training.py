@@ -8,13 +8,14 @@ import csv
 import math
 import sys
 import time
-from unittest.mock import patch
+from functools import partial
 
 import torch
 from torch.nn.functional import pad
 
 import training_round_tasks as tasks
 from conv_rosa_transformer.rosa_layer import NBitQKVRosa
+from conv_rosa_transformer.rank_layer import RankQKVRosa
 
 
 def soft_carrier(q, k, v, width=1.):
@@ -60,6 +61,7 @@ class NarrowSoft(SoftReference):
 
 
 CONFIGS = {
+    "rank": (RankQKVRosa, {}),
     "first": (NBitQKVRosa, dict(credit_order="first")),
     "second": (NBitQKVRosa, dict(credit_order="second")),
     "soft": (SoftReference, dict(credit_order="first")),
@@ -86,12 +88,9 @@ def make_model(task, order):
         return tasks.make_model(layer, config, task)
     from conv_rosa_transformer import rosa_transformer
 
-    def mixer(**kwargs):
-        return layer(**dict(kwargs, **config))
-
-    with patch.object(rosa_transformer, "NBitQKVRosaCpp", mixer):
-        return rosa_transformer.RosaTransformer(16, channels=16, n_layers=1,
-                                               n_bits=int(task[-1]), max_seq_len=32, tie_qk=False)
+    return rosa_transformer.RosaTransformer(16, channels=16, n_layers=1, n_bits=int(task[-1]),
+                                            max_seq_len=32, tie_qk=False,
+                                            rosa_factory=partial(layer, **config))
 
 
 def criterion(pred, target, task):
@@ -126,18 +125,21 @@ def train(task, seed, order, data, valid):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--steps", type=int, default=60)
     parser.add_argument("--seeds", nargs="+", type=int, default=list(range(601, 621)))
     parser.add_argument("--orders", nargs="+", choices=CONFIGS, default=list(CONFIGS))
     parser.add_argument("--tasks", nargs="+", default=["retrieval", "retrieval_classification",
                                                       "dense_retrieval", "context_recall", "periodic_copy"])
     args = parser.parse_args()
+    if args.steps < 20 or args.steps % 10 or args.steps > 1000:
+        parser.error("steps must be a multiple of ten between 20 and 1000")
     torch.set_num_threads(1)
     writer = csv.writer(sys.stdout, lineterminator="\n")
     writer.writerow(["task", "seed", "order", "train", "last15", "validation", "accuracy", "seconds",
-                     *["step%d" % i for i in range(10, 61, 10)]])
+                     *["step%d" % i for i in range(10, args.steps+1, 10)]])
     for task in args.tasks:
         for seed in args.seeds:
-            data = [make_data(task, seed, 6, step) for step in range(60)]
+            data = [make_data(task, seed, 6, step) for step in range(args.steps)]
             valid = make_data(task, seed, 128, 1000)
             shift = seed % len(args.orders)
             for order in args.orders[shift:] + args.orders[:shift]:

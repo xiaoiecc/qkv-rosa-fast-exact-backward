@@ -23,7 +23,22 @@ optimizer.step()
 
 [从四次方朴素做法开始的中文教程](ALGORITHM.zh-CN.md) · [English derivation](ALGORITHM.md) · [Formal proof](docs/subquadratic-proof.md)
 
-## Complete paired training
+## Slope-free training
+
+The new experimental layer uses complete two-bit interactions and solves
+a finite least-squares problem over simultaneous hard sign changes. It
+requires no slope, temperature or pair budget. Its optimum concerns the
+prediction of bit contrasts. End-to-end loss and cost depend on the task.
+
+```python
+from conv_rosa_transformer.rank_layer import RankQKVRosa
+
+layer = RankQKVRosa(128, 8)
+```
+
+[Objective and proof](docs/crossings.md) · [Slope controls, paired loss and limitations](docs/crossings-results.md)
+
+## Complete paired training baseline
 
 To include every physical single and double flip, with a dense training
 signal even across three-bit mismatches, use

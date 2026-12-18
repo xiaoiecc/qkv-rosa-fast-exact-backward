@@ -74,6 +74,7 @@ struct Difference {
 struct LocalModel {
     const double *q,*k,*v;
     double tau,trust;
+    bool symmetric;
 };
 
 class Stream {
@@ -181,7 +182,8 @@ class Stream {
     void add_pair(int i,int j,double value) {
         if(value==0.)return;
         if(model) {
-            const double wi=weight(i),wj=weight(j);
+            const double wi=model->symmetric?1.:weight(i);
+            const double wj=model->symmetric?1.:weight(j);
             if(!mass[i] && wj)touched.push_back(i);
             if(!mass[j] && wi)touched.push_back(j);
             mass[i]+=wj;
@@ -378,7 +380,8 @@ class Stream {
         }
         double_rescues();
         for(int i:touched) {
-            second[i]+=update[i]/(1.+mass[i]);
+            // Average marginal over the two orders of each active pair.
+            second[i]+=model->symmetric ? 0.5*update[i]/mass[i] : update[i]/(1.+mass[i]);
             update[i]=mass[i]=0.;
         }
         touched.clear();
@@ -390,7 +393,7 @@ public:
         :n(n_),b(bits),m(n*b),lanes(64/b),q(q_),k(k_),v(v_),g(g_),empty(e0),amplitude(e1),
          direction(weights),first(linear),second(product),query(n),key(n),
          single(2*m),conditional(product?2*m:0),seen(n),cost(n+1),cost_stamp(n+1),
-         model(training),weights(model?3*m:0,-1.),mass(model?3*m:0),update(model?3*m:0),stats(counters) {
+         model(training),weights(model && !model->symmetric?3*m:0,-1.),mass(model?3*m:0),update(model?3*m:0),stats(counters) {
         for(int i=0;i<64;++i)age[i]=i/b;
         int depth=1;
         while(depth<lanes && depth*b<31 && (Word(1)<<(depth*b))<uint64_t(n))++depth;

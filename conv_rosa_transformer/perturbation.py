@@ -35,7 +35,14 @@ def complete_backward_numpy(cache, grad_y, *, trust_diagonal=0., moment_weight=0
     return _contract(cache, grad_y, None, trust, moment)
 
 
-def _contract(cache, grad_y, direction, trust, moment=0.):
+def _rank_credit(cache, grad_y):
+    """Oriented bit credits before the crossing-order projection."""
+    if not cache.options.logit_mode:
+        raise ValueError("rank credit requires the identity bit mapping")
+    return _contract(cache, grad_y, None, 0., 1., symmetric=True)
+
+
+def _contract(cache, grad_y, direction, trust, moment=0., symmetric=False):
     if not isinstance(cache, TrainingCache):
         raise TypeError("cache must come from training_forward_numpy")
     grad = _array(grad_y, np.float64)
@@ -60,11 +67,11 @@ def _contract(cache, grad_y, direction, trust, moment=0.):
     counts = np.zeros(4, dtype=np.uint64)
     fn = _library().rosa_perturbation
     fn.argtypes = ([ctypes.c_int] * 3 + [ctypes.c_void_p] * 12 +
-                   [ctypes.c_int] + [ctypes.c_void_p] * 6 + [ctypes.c_double] * 2)
+                   [ctypes.c_int] + [ctypes.c_void_p] * 6 + [ctypes.c_double] * 2 + [ctypes.c_int])
     fn.restype = ctypes.c_int
     arrays = (cache.q, cache.k, cache.v_bits, grad, cache.emb0, cache.emb1,
               cache.lengths, cache.routes, direction, linear, product, counts)
-    code = fn(batch * groups, n, bits, *_pointers(arrays), groups, *extra, trust or 0., moment)
+    code = fn(batch * groups, n, bits, *_pointers(arrays), groups, *extra, trust or 0., moment, symmetric)
     if code:
         raise RuntimeError(f"finite differences failed with code {code}")
     keys = ("stars", "single_visits", "double_visits", "nonzero_pair_rows")

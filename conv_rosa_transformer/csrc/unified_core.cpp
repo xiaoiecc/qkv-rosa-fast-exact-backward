@@ -70,7 +70,7 @@ ROSA_EXPORT int rosa_perturbation(int streams,int n,int bits,const uint64_t* q,
     const uint64_t* k,const uint8_t* v,const double* g,const double* e0,const double* e1,
     const int32_t* lengths,const int32_t* ends,const double* direction,double* linear,
     double* product,uint64_t* stats,int groups,const RosaTrainingOptions* options,
-    const double* qz,const double* kz,const double* vz,double* ge0,double* ge1,double trust,double moment) {
+    const double* qz,const double* kz,const double* vz,double* ge0,double* ge1,double trust,double moment,int symmetric) {
     try {
         if(streams<0 || groups<=0 || streams%groups || !rosa_exact::training_shape(1,1,n,bits)
            || int64_t(n)*bits>std::numeric_limits<int>::max()/3 || !stats || bool(direction)!=bool(product))return 1;
@@ -89,7 +89,7 @@ ROSA_EXPORT int rosa_perturbation(int streams,int n,int bits,const uint64_t* q,
             rosa_differences::LocalModel model{};
             double* out=linear+3*a;
             if(options) {
-                model={qz+a,kz+a,vz+a,options->tau,trust/rosa_exact::train_radius(e0+emb,e1+emb,bits)};
+                model={qz+a,kz+a,vz+a,options->tau,trust/rosa_exact::train_radius(e0+emb,e1+emb,bits),bool(symmetric)};
             }
             rosa_differences::Stream sweep(n,bits,q+pos,k+pos,v+a,g+a,e0+emb,e1+emb,
                 direction?direction+3*a:nullptr,out,options?out:(product?product+3*a:nullptr),stats,options?&model:nullptr);
@@ -114,6 +114,87 @@ ROSA_EXPORT int rosa_perturbation(int streams,int n,int bits,const uint64_t* q,
                     if(d!=0.)d=rosa_exact::train_chain(logits[i][j],0,d,*options);
                 }
             }
+        }
+        return 0;
+    } catch(const std::bad_alloc&) {return 2;}catch(...) {return 3;}
+}
+
+// z, credit: [rows,outputs], sensitivity: [rows,features].
+// Each reachable bit casts one vote at its own crossing. All members of a
+// tied group see the same inclusive prefix. No dense Jacobian is stored.
+ROSA_EXPORT int rosa_crossings(int rows,int outputs,int features,const double* z,
+    const double* credit,const double* sensitivity,double* result) {
+    if(rows<0 || outputs<0 || features<0)return 1;
+    if(!outputs || !features)return 0;
+    if(!result || (rows && (!z || !credit || !sensitivity)))return 1;
+    struct Event {double radius,vote;};
+    try {
+        std::vector<Event> events;
+        events.reserve(rows);
+        for(int j=0;j<outputs;++j)for(int i=0;i<features;++i) {
+            events.clear();
+            for(int t=0;t<rows;++t) {
+                const double a=sensitivity[size_t(t)*features+i];
+                if(!a)continue;
+                const size_t p=size_t(t)*outputs+j;
+                const double radius=std::abs(z[p]/a);
+                if(!std::isfinite(radius) || (!radius && z[p]!=0.))return 1;
+                events.push_back({radius,a>0.?credit[p]:-credit[p]});
+            }
+            std::sort(events.begin(),events.end(),[](Event a,Event b){return a.radius<b.radius;});
+            double prefix=0.,sum=0.;
+            size_t previous=0;
+            for(size_t k=1;k<=events.size();++k) {
+                prefix+=events[k-1].vote;
+                if(k<events.size() && events[k-1].radius==events[k].radius)continue;
+                sum+=(k-previous)*(prefix/k);
+                previous=k;
+            }
+            result[size_t(j)*features+i]=events.empty()?0.:sum/events.size();
+        }
+        return 0;
+    } catch(const std::bad_alloc&) {return 2;}catch(...) {return 3;}
+}
+
+// A feature column perturbs every output at the same relative radius.
+// The coefficient for an event is the sum of reciprocal prefix sizes
+// from its group to the end. Accumulate that sum backwards in one pass.
+ROSA_EXPORT int rosa_column_crossings(int rows,int outputs,int features,const double* z,
+    const double* credit,const double* sensitivity,double* result) {
+    if(rows<0 || outputs<0 || features<0)return 1;
+    if(!outputs || !features)return 0;
+    if(!result || (rows && (!z || !credit || !sensitivity)))return 1;
+    struct Event {double radius,vote;int output;};
+    try {
+        std::vector<Event> events;
+        events.reserve(size_t(rows)*outputs);
+        std::fill(result,result+size_t(outputs)*features,0.);
+        for(int i=0;i<features;++i) {
+            events.clear();
+            for(int t=0;t<rows;++t) {
+                const double a=sensitivity[size_t(t)*features+i];
+                if(!a)continue;
+                for(int j=0;j<outputs;++j) {
+                    const size_t p=size_t(t)*outputs+j;
+                    const double radius=std::abs(z[p]/a);
+                    if(!std::isfinite(radius) || (!radius && z[p]!=0.))return 1;
+                    events.push_back({radius,a>0.?credit[p]:-credit[p],j});
+                }
+            }
+            if(events.empty())continue;
+            std::sort(events.begin(),events.end(),[](Event a,Event b){return a.radius<b.radius;});
+            double suffix=0.;
+            for(size_t k=events.size();k;) {
+                size_t begin=k-1;
+                while(begin && events[begin-1].radius==events[k-1].radius)--begin;
+                suffix+=double(k-begin)/k;
+                for(size_t r=begin;r<k;++r) {
+                    const Event& event=events[r];
+                    result[size_t(event.output)*features+i]+=event.vote*suffix;
+                }
+                k=begin;
+            }
+            for(int j=0;j<outputs;++j)result[size_t(j)*features+i]*=double(outputs)/events.size();
         }
         return 0;
     } catch(const std::bad_alloc&) {return 2;}catch(...) {return 3;}

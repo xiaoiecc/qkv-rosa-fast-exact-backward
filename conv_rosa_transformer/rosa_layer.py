@@ -15,10 +15,10 @@ import torch.nn as nn
 from torch.autograd.function import once_differentiable
 
 if __package__:
-    from .perturbation import complete_backward_numpy
+    from .perturbation import complete_backward_numpy, _rank_credit
     from .native_training import make_options, make_approximation_options, _training_forward_owned, training_backward_numpy
 else:
-    from perturbation import complete_backward_numpy
+    from perturbation import complete_backward_numpy, _rank_credit
     from native_training import make_options, make_approximation_options, _training_forward_owned, training_backward_numpy
 
 
@@ -55,11 +55,12 @@ class _HardQKVRosaFn(torch.autograd.Function):
             config["joint_pairs"]>0 or config["backward_mode"]=="approximate") else (0,0)
         native_config=dict(config)
         backward_mode=native_config.pop("backward_mode")
-        approximation_rows=native_config.pop("approximation_rows")
-        approximation_channels=native_config.pop("approximation_channels")
+        approximation_rows=native_config.pop("approximation_rows",32)
+        approximation_channels=native_config.pop("approximation_channels",0)
         ctx.margin=native_config["credit_to_logit"]=="margin"
         if ctx.margin:
             native_config["credit_to_logit"]="identity"
+        ctx.rank=native_config.pop("rank",False)
         ctx.complete=native_config.pop("complete",False)
         ctx.moment=native_config.pop("moment_weight",0.)
         if ctx.complete:
@@ -86,7 +87,9 @@ class _HardQKVRosaFn(torch.autograd.Function):
         if not np.isfinite(gy).all():
             # Let a normal GradScaler detect overflow and skip the update.
             return tuple(torch.full_like(z,float("nan")) for z in (q,k,v,emb0,emb1))+(None,)*3
-        if ctx.complete:
+        if ctx.rank:
+            grads=_rank_credit(ctx.cache,gy)
+        elif ctx.complete:
             grads=complete_backward_numpy(ctx.cache,gy,trust_diagonal=ctx.trust,moment_weight=ctx.moment)
         else:
             grads=training_backward_numpy(ctx.cache,gy)
