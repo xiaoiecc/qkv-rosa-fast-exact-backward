@@ -88,6 +88,8 @@ class RankQKVRosa(nn.Module):
     and input contrasts, not derivatives of sign. Use a single backward call
     per loss. The native CPU sweep does not support higher autograd orders.
     """
+    _rule = "rank"
+
     def __init__(self, channels, n_bits, init_emb1=1., bias=True):
         super().__init__()
         channels, n_bits = operator.index(channels), operator.index(n_bits)
@@ -109,9 +111,21 @@ class RankQKVRosa(nn.Module):
         q, k, v = _Project.apply(x, *(p.weight for p in layers), *(p.bias for p in layers))
         # Cache the exact hard forward. The rank backward consumes the cache
         # directly, including in eval mode when gradients are requested.
-        config = dict(rank=True, credit_order="first", randomized=False,
+        config = dict(credit_order="first", randomized=False,
                       credit_to_logit="identity", joint_pairs=0, backward_mode="exact")
+        config[self._rule] = True
         self.last_forward_work = {}
         y = _HardQKVRosaFn.apply(q, k, v, self.emb0, self.emb1, self.n_bits,
                                  config, self.last_forward_work)
         return self.o_proj(y)
+
+
+class WitnessQKVRosa(RankQKVRosa):
+    """Hard QKV-ROSA with joint perturbations of suffix witnesses.
+
+    Uses one fixed expectation and the same crossing projection as
+    RankQKVRosa. The hard route and state dict are unchanged. This
+    backward does not evaluate the pair product or plane recurrence.
+    """
+
+    _rule = "witness"

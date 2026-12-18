@@ -23,9 +23,35 @@ optimizer.step()
 
 [从四次方朴素做法开始的中文教程](ALGORITHM.zh-CN.md) · [English derivation](ALGORITHM.md) · [Formal proof](docs/subquadratic-proof.md)
 
-## Slope-free training
+## Joint perturbations across all suffix lengths
 
-The new experimental layer uses complete two-bit interactions and solves
+```python
+from conv_rosa_transformer.rank_layer import WitnessQKVRosa
+
+layer = WitnessQKVRosa(128, 8)
+```
+
+This experimental layer keeps the hard winner and the usual state
+dict. Its backward analytically integrates joint perturbations of
+physical Q/K/V bits at every order for each suffix match. It uses
+the ratio of expected payload and expected matching mass, with one
+null event. This surrogate differs from the expected hard winner.
+It has no slope, pair budget or fallback to the pair algorithm.
+
+On random QKV the expected bit-score cost at fixed width is
+$O(T\log^2(2T))$ in a growing-word model. Compared to the previous
+rank training rule, one CPU thread was faster on 24/24 configurations
+(6.58× geometric mean). At an eight-thread limit the result was
+22/24 (3.40×). On seven small synthetic tasks with twelve seeds
+each, validation loss beat the CPU Soft VJP formula in 62/84 runs
+and narrow Soft in 58/84. Periodic copy remains a weakness.
+The exact single-flip and mixed-product APIs are unchanged.
+
+[Joint law, proof, raw measurements and reproduction](docs/witness.md)
+
+## Previous slope-free pair rule
+
+RankQKVRosa uses complete two-bit interactions and solves
 a finite least-squares problem over shortest directions to sign changes.
 It averages conditional retrieval predictions over entire bit planes and
 requires no slope, temperature or pair budget. Its optimum concerns the
