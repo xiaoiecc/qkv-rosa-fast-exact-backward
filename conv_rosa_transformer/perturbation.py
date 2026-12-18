@@ -14,6 +14,9 @@ def perturbation_numpy(cache, grad_y, direction=None):
 
     The arrays use [batch, group, 3, time, bit] in Q/K/V order. The function
     being differenced is sum(grad_y * hard_output), holding grad_y fixed.
+    Work counters count erasure maps (stars), unique inspected endpoints
+    (single_visits), proposed two-repair records (double_visits), and
+    nonzero unordered mixed contributions before reduction over time.
     A missing direction requests just the complete first differences.
     """
     return _contract(cache, grad_y, direction, None)

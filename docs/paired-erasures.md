@@ -2,11 +2,11 @@
 
 [Independent executable check](../research/erasure_oracle.py) · [Production pair kernel](complete-pairs.md)
 
-The production kernel builds at least $1+2bL$ single-edit maps for an
-active output with winning length $L$. This [grows during copy training](plane-results.md#why-a-trained-sequence-costs-more).
-Here is an exact way to share work across the bits of a symbol. This is
-a research result with a separate oracle. The installed layer uses one
-kernel throughout. All training measurements use that installed layer.
+The earlier per-bit implementation built at least $1+2bL$ single-edit
+maps for winning length $L$. This [grew during copy training](plane-results.md#why-a-trained-sequence-costs-more).
+The [installed kernel](complete-pairs.md#sparse-symbol-erasures) now
+shares work across bits of a symbol. This note gives the underlying
+identity and its independent, dense Python oracle.
 
 ## The identity
 
@@ -90,11 +90,9 @@ Summing over rows gives a constructive worst-case upper bound
 $O(T^3 b+T^2 b^2)$ for the full product with row reuse. The oracle below
 checks the Q/K part only.
 
-This bound improves the conservative worst-case bound of the indexed
-implementation but pays for dense symbol pairs even on sparse inputs.
-The indexed implementation has a much better expectation on independent
-uniform streams. Fusing the erasure identity with sparse enumeration is
-still open. No training speedup is claimed for this factorization.
+The dense oracle pays for every symbol pair. The installed kernel uses
+the same identity with indexed candidate lists and implicit restoration
+diagonals. See the [paired CPU measurements](sparse-erasures.md).
 
 ## Checks
 

@@ -52,112 +52,181 @@ The middle axis is Q, K, V. Directions may have either sign. A basis vector
 recovers a column. Distinct streams have zero mixed response for this
 objective. No pair matrix is allocated.
 
-## Enumerating only changes of priority
+## Sparse symbol erasures
 
-Fix one output time $t$ and rank each match by (length, key end), largest
-first. The empty match is $(0,-1)$. A nonempty winner at $r$ reads
-$V_{r+1}$. Keep the **length** even if two winners read the same value.
+The [factorization proof](paired-erasures.md) expresses the two-edit
+winner as the maximum over surviving exact prefixes, one-repair prefixes
+clipped at the other symbol and joint exceptions. The C++ kernel builds
+these lists from one indexed scan per active row. The same scan handles
+the first-only call at search radius one. See the [timings](sparse-erasures.md)
+for comparisons with the [earlier per-bit implementation](https://github.com/xiaoiecc/qkv-rosa-fast-exact-backward/tree/14473a484f8928b1d442290c25f0b8bd0ebd497c).
 
-1. Compute the one-edit winner map at the original state. Its support $C$
-   contains every bit of the winning Q and K substrings and every edit that
-   improves priority. Changing a bit in the winning substrings destroys that
-   specific match. Any other edit leaves it available.
-2. For each $i$ in $C$ apply the edit virtually and compute the one-edit map
-   relative to its new winner. Subtract the original single response for $j$
-   from the new one for $j$. The result is $H_{ij}$ for this row. Include
-   pairs for which the new response vanishes and the original one did not.
-   Give pairs inside $C$ to the smaller index.
-3. When both edits are outside $C$, the baseline still survives. Any better
-   alignment must have had exactly two mismatch bits in its newly matched
-   prefix. Zero would already win. One would win with only one edit, since
-   the other edit cannot touch a different matched comparison on its own.
-   Flipping both sides of the same comparison preserves that comparison.
-   Test the four physical Q/K assignments of the two repairs and retain the
-   best alignment for each unordered pair. The third mismatch or the start
-   of the key stream ends the repaired prefix. If the second and third
-   mismatches share a word there is no such repair.
-4. V never changes a route. For a Q/K edit the mixed response with V is the
-   V derivative at the new endpoint minus that at the old one. Only those
-   two payloads can contribute. The V/V block vanishes.
+### Which endpoints have to be inspected?
 
-Each entry is accumulated directly in both coordinates of the product.
-This gives complete coverage with arbitrary causal overlaps, tied lengths,
-shared endpoints and multiple bits in the same symbol.
+Consider output $t$ and a possible positive winning length $h$. Label
+the newest comparison age zero. Index the most recent $h$ symbols of each
+eligible K endpoint. The original and modified comparison words differ in
+at most two bits, regardless of who owns the flips. Thus only the Hamming
+ball of radius two can matter.
 
-## The one-edit map
+[The index](../conv_rosa_transformer/csrc/paired_index.h) stores complete
+words up to the last depth, where the lookup key may be a projection.
+At the deepest level inspect every hit, including when the true length
+extends beyond a packed word. For wide symbols the index can instead
+partition the newest symbol into three disjoint bit fields. At least one
+field survives two changes and every hit is verified. These layouts feed
+the same factorization. Each inspected end is compared once per row
+against the original unprojected streams to locate its first three
+mismatching bits.
 
-The time sweep inserts $K_{t-1}$ into causal posting lists before handling
-$t$. Recent symbols occupy the low bits of packed blocks. Lists index suffix
-depths up to $D=\max(1,\lceil\log_{2^b}T\rceil)$ within the machine word.
-Only the last depth may use a shorter bit projection. Every hit is verified
-against the original packed symbols, including older blocks. On wide words,
-$R+1$ disjoint projections of the newest word suffice for radius $R$ since
-at least one projection must agree. These are index layouts for the same
-comparison. No probabilistic filter discards a candidate.
+At shorter depths the index can reject entire lists or their old tails.
+The precise conditions follow from two observations.
 
-To beat $(L,e)$, an alignment needs $L+1$ symbols or $L$ symbols with
-$r>e$. Probe the two corresponding prefix neighborhoods of radius one,
-or of radius two for step 3. Cap the lookup depth by $D$ and $t$. A virtual
-Q edit changes the lookup key. A virtual K edit at $s$ can create missing
-postings only at ends $s$ through $s+h-1$ for a prefix of length $h$.
-Inspect these ends directly and omit affected entries from unedited
-predecessor queries.
+1. With at most $u$ Q edits and $2-u$ K edits, a collection of
+   $3-u$ disjoint matching K intervals guarantees one survivor. For each
+   $u=0,1,2$ certify a lower bound $f_u$ on winning length by requiring
+   that many disjoint occurrences for **every** length-$h$ query variant
+   at radius exactly $u$. Require the guarantees for all smaller radii as
+   well, so $f_0\ge f_1\ge f_2$. Greedily taking latest disjoint ends
+   suffices. The code visits short depths in decreasing order, reusing
+   certificates from longer words by clipping. Only apply a bound when
+   the edit budget permits it. For example, one K repair and one other
+   edit permit at most one query edit.
+2. At depth $h$ an edit of a key symbol at position $s$ can only affect
+   ends $s,\ldots,s+h-1$. Any later exact witness at end at least $s+h$
+   beats the candidate regardless of the edit at $s$. In particular,
+   $2h+1$ later matches of an unchanged query suffice to rule out a
+   candidate relying on at most two key changes. The implementation uses
+   disjoint witnesses and the actual positions to strengthen this bound.
 
-Shorter repairs matter only for damage to the current winner. For Q,
-an edit at age $a<L$ preserves a suffix of length $a$ and cuts all longer
-old matches. Use the latest end for length $a$ and the longest/latest
-edited prefix, looking up shorter exact prefixes as necessary. For K,
-each affected owner $s$ lies in $[e-L+1,e]$. A short repair at mismatch age
-$a$ has end $s+a$, so all short repairs are in one local window. An old
-suffix of length $h$ at end $r$ survives exactly when $r<s$ or $r-h\ge s$.
-Scan the owners in order, maintaining the best match on the left and a
-monotone pointer to the longest length with a surviving latest end on the
-right. This includes partially clipped matches. The same procedure handles
-the original map and every virtually edited map.
+Here are the short-list cutoffs. For a candidate end $r$, let $L(M)$ be
+the latest end in the list whose prefix differs from the query in the
+set $M$ of bits. Missing ends use $-1$. The second and third witnesses
+are found by successively stepping back at least $h$ positions.
 
-## Cost and limits
+* **Zero mismatches.** Ordinary erasures need at most the list down to
+  the third disjoint witness. Also retain an end if flipping both owners
+  of a matched bit $i$ of age $a$ could restore that end. This requires
+  $r>L(\{i\})+a-h$, since otherwise a later copy of the changed query
+  avoids key position $r-a$. This restoration can involve an old K
+  outside the current winner. Keep these records separately from
+  deletion witnesses.
+* **One mismatch at bit $i$ of age $a$.** A Q repair needs at most the
+  list down to its second disjoint witness. A K repair requires
+  $r>L_2(\varnothing)+a-h$, where $L_2$ is the second disjoint end.
+  Otherwise two later disjoint copies avoid the repaired key and one
+  survives the remaining edit. A remaining Q edit cannot change the
+  prefix without destroying this case.
+* **Two mismatches at $i,j$ of ages $a,c$.** Two Q repairs need only the
+  latest end in this list. Repairing $i$ on Q and $j$ on K requires
+  $r>L(\{i\})+c-h$, and symmetrically for the other choice. Two K
+  repairs require $r>L(\varnothing)+\min(a,c)-h$. Scan the union of
+  the possible tails. Match length always has priority over recency.
 
-A separate [symbol-erasure factorization](paired-erasures.md) gives a
-different worst-case bound for the paired product and an independent
-research oracle. The bounds below describe the installed indexed kernel.
+These tests apply at the actual winning length. A short prefix that was
+clipped by an edit outside it still qualifies there. An endpoint can
+also be inspected at any other depth, with duplicates suppressed.
+A repair list can drop a prefix dominated by sufficient later disjoint
+copies at its full length, since clipping their Q suffixes preserves
+their recency advantage and disjoint K intervals.
 
-There are exactly $1+|C_t|$ one-edit maps on each nonzero-adjoint row $t>0$
-for a complete product. The first-only call uses one. Auxiliary storage per
-stream is $O(Tb+TD)$ words, including $O(T)$ distinct two-repair entries
-because each end emits at most four. A conservative worst-case time bound
-is $O(T^4 b+T^3 b^2)$ on the supported machine, allowing every alignment
-to scan its full length and pessimistic collision chains. Long repetitive
-streams can be expensive. No runtime switch to the interval engine is used.
+For a first-only call let $(L,e)$ be the original winner. The same
+index needs radius one. Cap the deepest lookup at $L+1$ and at the
+available history. At shorter lengths a K edit inside the original
+winner only needs repairs whose ends overlap that interval. For exact
+survivors also keep the latest end and, if needed, the latest end to
+its left outside the interval. A K edit outside the winner must beat
+it, so include **all** length-$L$ repairs ending later than $e$.
+For a Q edit keep the latest hit at the longest repair length, even
+when it ties $L$ and ends **earlier** than $e$. The original winner
+can disappear. This specialization stores one best repair per affected
+bit and builds no pair groups.
 
-For independent uniform Q and K and fixed bit width the expected time for
-**both** calls is $T\,\mathrm{polylog}(T)$ in the word RAM model with
-$\Omega(\log T)$-bit words. Here is a loose bound sufficient for this claim.
+### Computing the product
 
-* Take a union bound over all times, candidate ends and all possible single
-  anchors, including no edit. Each fixed edit preserves the iid law. The
-  maximum exact or two-repair prefix is $O(\log T)$ with high probability,
-  since a fixed length-$h$ candidate has probability at most
-  $(1+hb+(hb)^2)2^{-hb}$ of lying within two bit changes.
-* For any interval containing no exact length-$h$ match, select disjoint
-  $h$-word blocks. Conditional on Q they are independent. The probability
-  of missing on $k$ such trials is at most $\exp(-k2^{-hb})$. Thus all such
-  intervals have length $O(h2^{hb}\log T)$ with high probability. The
-  latest-end tie rule gives exactly such an interval after $e$ for depth
-  $L$, and the entire causal region for $L+1$. If capped at $D$, the
-  entire region already has size at most $2^{Db}$. At the top projection
-  its indexed bit count is at least $\log_2 T$ when truncated.
-* Partition ends by residue modulo $h$ and apply a binomial tail bound
-  to each fixed interval and lookup key. The preceding size bounds imply
-  polylogarithmic occupancy per lookup, uniformly over the polynomially
-  many intervals, anchors, depths and radius-two keys. Virtual K corrections
-  add only $O(h)$ local ends. The wide disjoint-band layout is used only
-  when expected occupancy is bounded by a constant.
-* Consequently $|C_t|$, local scans, predecessor skips, conditional
-  neighborhoods and the number of two-repair entries on one row are all
-  polylogarithmic with high probability. Even a quadratic collision cost
-  in the row dictionary is then polylogarithmic. The failure exponent in
-  the union bounds can be made arbitrarily large to absorb the polynomial
-  worst case in expectation.
+Build one erasure map for the baseline. Call a bit critical if its single
+edit changes the winning **route**, including a length change at the same
+endpoint. Group critical bits at each symbol, splitting out the physical
+owners of relevant repairs. All unsplit members have the same single
+winner. For each critical group, erase its symbol from the original
+prefix list and add its single-repair list. One pass computes the best
+survivor for every possible second symbol erasure, using the linear
+latest-end scan from the [proof](paired-erasures.md).
+
+For a pair of critical groups the other group's surviving repairs and
+the two-repair records complete the maximum. Handle each unordered pair
+once. A matched-bit restoration between a Q and K symbol is a diagonal
+inside that rectangle. Their positions determine a unique alignment.
+The physical self-diagonal is always excluded. The kernel sums partner
+weights inside rectangles and applies unequal diagonal values separately,
+including for counts of nonzero interactions.
+
+If only one bit is critical, process just the other bits in the changed
+winner, repairs beating that winner, restorations, and explicit joint
+records. Other partners leave both the baseline and conditional choices
+unchanged and give zero mixed difference. With no critical bit, the old
+match survives and only joint repairs that beat it can matter. A pair
+can repair multiple ends, so the highest priority is retained before
+scoring. Q/K–V interactions need only the old and new payloads. V–V
+responses vanish.
+
+The public counter keys remain stable. `stars` now counts erasure maps,
+`single_visits` counts distinct candidate ends inspected, and
+`double_visits` counts proposed two-repair records before reduction.
+Only `nonzero_pair_rows` retains its exact previous interpretation.
+Floating-point grouping can change the rounding of sums.
+
+### Cost
+
+For a row with $t$ candidate ends, there are at most $t$ exact prefixes,
+$2t$ first-repair incidences and $4t$ two-repair records. At most $2t$
+symbols occur in the winner. Only owners of the first two mismatches can
+force individual splits, at most four per end. Thus the number of
+critical groups is $O(t)$ independently of $b$. The C++ implementation
+does not materialize the matrix of group pairs or the diagonal records
+of all aligned bit restorations.
+
+A group scans $O(t)$ prefixes and partner groups, with at most $O(b)$
+work per group pair or exceptional symbol. Its repair list scans have
+total size $O(t)$ per anchor. In particular, an unsplit multi-bit group
+has no single repairs. The weighted diagonal code can rescan partner
+weights to avoid a dominant-term subtraction for at most one member per
+side. Locating the first three mismatches directly costs at most $O(t^2)$
+word comparisons per row. Including payload scores gives the conservative
+whole-stream time bound
+
+$$
+O(T^3 b+T^2 b^2).
+$$
+
+Peak auxiliary storage is $O(Tb+TD)$ words, with $D$ indexed depths.
+Each list has at most $T$ links and the head arrays grow geometrically
+up to $O(T)$ entries. Buffers are reused between rows. This replaces
+the previous conservative bound $O(T^4b+T^3b^2)$ without requiring a
+choice between two training kernels.
+
+For independent uniform Q and K at fixed width the expected time remains
+$T\,\mathrm{polylog}(T)$ in the word RAM model with packing and lookup
+width growing with $\log T$. To see this, take a union bound over rows,
+depths and radius-two variants. The longest prefix within two mismatches
+is $O(\log T)$ with high probability by the bound
+$(1+hb+(hb)^2)2^{-hb}$ for a fixed prefix. At the deepest level the
+indexed width is at least $\log_2 T$ up to a constant, so each list has
+polylogarithmic size with high probability. In the band layout the
+expected occupancy is bounded by construction.
+
+At a short level, every suffix interval of length
+$O(h\,2^{hb}\log T)$ contains three disjoint witnesses for every
+relevant word with high probability, unless the history is shorter.
+Use disjoint blocks conditional on the query, and a union bound. Thus
+the cutoffs above confine all scans to that interval plus $O(h)$ ends.
+Partitioning by residue modulo $h$ gives independent Bernoulli trials
+within each residue class. A binomial tail bound now gives polylogarithmic
+occupancy per scanned list. The number of depths, masks, inspected ends,
+repair records, winner lengths and critical groups is then polylogarithmic.
+Choose the failure exponent large enough to absorb the polynomial
+worst case in expectation. Learned or repetitive streams need not satisfy
+the independence assumption.
 
 ## From responses to a training rule
 

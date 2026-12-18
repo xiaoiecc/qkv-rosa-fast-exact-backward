@@ -1,5 +1,7 @@
 # A slope-free update for the whole projection row
 
+These measurements precede the sparse erasure kernel. Use [14473a4](https://github.com/xiaoiecc/qkv-rosa-fast-exact-backward/tree/14473a484f8928b1d442290c25f0b8bd0ebd497c) to rerun them. See [current timings and checks](sparse-erasures.md).
+
 [Derivation and limits](crossings.md) · [Earlier slope controls](crossings-results.md) · [Pair kernel](complete-pairs.md)
 
 ## What changed

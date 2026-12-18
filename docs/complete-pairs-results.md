@@ -1,5 +1,7 @@
 # Complete pairs and the route moment on CPU
 
+These measurements precede the sparse erasure kernel. Use [14473a4](https://github.com/xiaoiecc/qkv-rosa-fast-exact-backward/tree/14473a484f8928b1d442290c25f0b8bd0ebd497c) to rerun them. See [current timings and checks](sparse-erasures.md).
+
 Use the [algorithm and API](complete-pairs.md) to distinguish three objects.
 The raw product is a complete mixed difference at a fixed output adjoint.
 The local training rule normalizes conditional responses. The joint rule adds
