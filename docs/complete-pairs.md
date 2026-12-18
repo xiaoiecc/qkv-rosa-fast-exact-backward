@@ -117,6 +117,10 @@ the original map and every virtually edited map.
 
 ## Cost and limits
 
+A separate [symbol-erasure factorization](paired-erasures.md) gives a
+different worst-case bound for the paired product and an independent
+research oracle. The bounds below describe the installed indexed kernel.
+
 There are exactly $1+|C_t|$ one-edit maps on each nonzero-adjoint row $t>0$
 for a complete product. The first-only call uses one. Auxiliary storage per
 stream is $O(Tb+TD)$ words, including $O(T)$ distinct two-repair entries
