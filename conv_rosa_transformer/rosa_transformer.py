@@ -62,11 +62,16 @@ class ConvRosaBlock(nn.Module):
     """Pre-norm block: x += ROSA(norm x) + Conv(norm x);  x += SwiGLU(norm x)."""
 
     def __init__(self, channels, n_bits, conv_kernel=4, ffn_hidden=None, tau=1.0,
-                 credit_to_logit="bernoulli", tie_qk=True):
+                 credit_to_logit="bernoulli", tie_qk=True, *, rosa_factory=None):
         super().__init__()
         self.norm1 = RMSNorm(channels)
-        self.rosa = NBitQKVRosaCpp(channels=channels, n_bits=n_bits, tau=tau,
-                                        credit_to_logit=credit_to_logit)
+        if rosa_factory is None:
+            self.rosa = NBitQKVRosaCpp(channels=channels, n_bits=n_bits, tau=tau,
+                                      credit_to_logit=credit_to_logit)
+        else:
+            if tau != 1. or credit_to_logit != "bernoulli":
+                raise ValueError("configure a custom ROSA layer through rosa_factory")
+            self.rosa = rosa_factory(channels=channels, n_bits=n_bits)
         if tie_qk:
             self.rosa.k_proj = self.rosa.q_proj
         self.conv = ShortConv(channels, conv_kernel)
@@ -84,7 +89,7 @@ class ConvRosaBlock(nn.Module):
 class RosaTransformer(nn.Module):
     def __init__(self, vocab_size, channels=128, n_layers=4, n_bits=8, conv_kernel=4,
                  max_seq_len=64, tau=1.0, credit_to_logit="bernoulli", tie_qk=True,
-                 tie_embeddings=True):
+                 tie_embeddings=True, *, rosa_factory=None):
         super().__init__()
         self.vocab_size = int(vocab_size)
         self.channels = int(channels)
@@ -93,7 +98,8 @@ class RosaTransformer(nn.Module):
         self.pos_emb = nn.Embedding(max_seq_len, channels)
         self.blocks = nn.ModuleList([
             ConvRosaBlock(channels, n_bits, conv_kernel, tau=tau,
-                          credit_to_logit=credit_to_logit, tie_qk=tie_qk)
+                          credit_to_logit=credit_to_logit, tie_qk=tie_qk,
+                          rosa_factory=rosa_factory)
             for _ in range(n_layers)
         ])
         self.norm_f = RMSNorm(channels)

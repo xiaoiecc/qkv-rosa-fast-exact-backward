@@ -55,7 +55,8 @@ def build(verbose: bool = False) -> Path:
     is_msvc = Path(command[0]).name.lower() in {"cl", "cl.exe", "clang-cl", "clang-cl.exe"}
     flags = (["/nologo", "/O2", "/DNDEBUG", "/std:c++17", "/EHsc", "/fp:strict", "/LD"]
              if is_msvc else
-             ["-O3", "-DNDEBUG", "-std=c++17", "-fPIC", "-shared", "-ffp-contract=off"])
+             ["-O3", "-DNDEBUG", "-std=c++17", "-fPIC", "-shared", "-ffp-contract=off",
+              "-pthread", "-fvisibility=hidden"])
     digest = hashlib.sha256()
     digest.update(repr((command, flags, sys.platform)).encode())
     for path in sorted(SOURCE.rglob("*.h")) + [SOURCE / "unified_core.cpp"]:
