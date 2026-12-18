@@ -67,7 +67,7 @@ def kernel(writer):
             sys.stdout.flush()
 
 
-def training(writer, operation):
+def training(writer, operation, parallel_ref=False):
     import torch
     from previous.rank_layer import RankQKVRosa
     import complete_training as study
@@ -85,6 +85,9 @@ def training(writer, operation):
         tasks += ['retrieval', 'retrieval_classification', 'dense_retrieval',
                   'context_recall', 'periodic_copy']
         methods = ['old', 'one', 'eight', 'soft_margin', 'soft']
+        if parallel_ref:
+            study.CONFIGS['old_eight'] = RankQKVRosa, {}
+            methods.insert(2, 'old_eight')
         seeds = range(1501, 1504)
     for task in tasks:
         for seed in seeds:
@@ -93,7 +96,7 @@ def training(writer, operation):
             for warmup in ([True, False] if seed == seeds.start else [False]):
                 shift = seed % len(methods)
                 for m in methods[shift:]+methods[:shift]:
-                    os.environ['ROSA_NUM_THREADS'] = '8' if m == 'eight' else '1'
+                    os.environ['ROSA_NUM_THREADS'] = '8' if m in ('eight', 'old_eight') else '1'
                     order = 'rank' if m in ('one', 'eight') else m
                     trace = []
 

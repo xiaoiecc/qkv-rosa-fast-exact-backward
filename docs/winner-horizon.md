@@ -1,5 +1,10 @@
 # How far can a competitor reach?
 
+This describes the kernel and measurements at d898a6e. See the
+[current algorithm and paired measurements](competition.md) for
+the streaming mismatch cache, payload bound and distant-key sums.
+Check out d898a6e to reproduce the historical tables here.
+
 [Exact pairs](complete-pairs.md) · [Training rule](crossings.md) · [Comparison at 4901ef6](sparse-erasures.md)
 
 For a frozen output adjoint we need the payload read after each edit. Two

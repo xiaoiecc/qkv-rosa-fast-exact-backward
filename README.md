@@ -37,24 +37,31 @@ from conv_rosa_transformer.rank_layer import RankQKVRosa
 layer = RankQKVRosa(128, 8)
 ```
 
-The native paired backward stops following a match once no rival
-can catch it after two flips. It accounts for V edits at their true
-addresses before shortening competition among keys with identical
-payloads. With iid uniform keys the expected
-bit-score cost is now near-linear at fixed width even for queries
-chosen after seeing the keys, in the growing-word model. The
-repetitive-key worst case remains cubic at fixed width.
+The native paired backward treats the physical V addresses first.
+It then bounds the depth at which two different payloads can compete.
+Sufficiently distant critical K edits cannot affect the same prefix.
+The stronger single wins, so two length histograms contract whole
+blocks of mixed responses. All pairs are included.
 
-Against the previous sparse erasure kernel the geometric mean speedup
-across 24 independent random configurations was 1.01× on one CPU
-thread and 1.83× with up to eight (20 of 24 faster). A shifted copy
-of random keys at 8 bits and length 512 ran 215× faster on one thread.
-The 240-step 8-bit and 4-bit copy tasks sped up 1.29× and 2.14× with
-up to eight threads. Three short retrieval tasks and periodic copy slowed down.
+With fixed bit and lookup widths, bounded competition depth gives
+quadratic time, even with linearly many promotions per row. The
+unrestricted worst case remains cubic. At fixed width with iid uniform
+K, expected bit-score time is near-linear in the growing-word model
+even for Q chosen after seeing K.
+
+Against d898a6e at equal thread limits, random rank bit scores across
+24 configurations sped up by a geometric mean of 1.138× on one thread
+and 1.097× with up to eight. A 512-step stream with a promotion at
+every key sped up 5.88×. Periodic and constant Q/K with random V
+slowed down. All measured training metrics except time agreed with
+the previous rule. Mean validation loss beat Soft on six of seven
+synthetic tasks and narrow Soft on five, with periodic copy losing
+to both.
+
 Set `ROSA_NUM_THREADS=1` to restrict native work to one thread.
 By default the limit follows `OMP_NUM_THREADS` if set, otherwise eight.
 
-[Current proof, timings and limitations](docs/winner-horizon.md) · [Earlier kernel](docs/sparse-erasures.md) · [Objective and proof](docs/crossings.md) · [12-seed loss study](docs/plane-results.md) · [Earlier slope controls](docs/crossings-results.md)
+[Current proof, timings and limitations](docs/competition.md) · [Previous endpoint bound](docs/winner-horizon.md) · [Earlier kernel](docs/sparse-erasures.md) · [Objective and proof](docs/crossings.md) · [12-seed loss study](docs/plane-results.md) · [Earlier slope controls](docs/crossings-results.md)
 
 ## Complete paired training baseline
 

@@ -1,6 +1,7 @@
 // Direct signed mixed products on the last output. No route index, erasure
 // formulas, or bindings are used in computing the reference answer.
 #include "../../conv_rosa_transformer/csrc/perturbation.h"
+#include "../../conv_rosa_transformer/csrc/subquadratic/types.h"
 #include <iostream>
 #include <random>
 #include <stdexcept>

@@ -1,7 +1,6 @@
 #pragma once
 // Complete first and second finite differences, contracted before leaving
 // each output row. Edit IDs in each stream are Q, K, V in that order.
-#include "subquadratic/types.h"
 #include "paired_index.h"
 #include <algorithm>
 #include <array>
@@ -11,7 +10,18 @@
 #include <cstring>
 
 namespace rosa_differences {
-using rosa_subq::Route;
+// A missing partner is (0,-1), a queued partner is (-1,-1).
+// The signed priority also orders the latter below all valid offers.
+struct Route {
+    int end=-1,length=0;
+    Route()=default;
+    Route(int l,int e):end(e),length(l){}
+    int64_t rank()const{return int64_t(length)*(int64_t(1)<<32)+uint32_t(end+1);}
+    bool operator<(Route q)const{return rank()<q.rank();}
+    bool operator>(Route q)const{return rank()>q.rank();}
+    bool operator==(Route q)const{return length==q.length && end==q.end;}
+    bool operator!=(Route q)const{return !(*this==q);}
+};
 
 inline int low_bit(Word w) {
 #if defined(__GNUC__) || defined(__clang__)
@@ -42,8 +52,20 @@ class Stream {
     PrefixIndex index;
     int t=0;
     Route base;
-    int horizon;
-    std::vector<int> pending,frontier;
+    int horizon,upper;
+    // Absolute query positions of the newest mismatch bits on a diagonal.
+    // Position zero cannot be aligned to any causal key.
+    struct Tail {
+        int last=0;
+        struct {int pos,bit;} diff[3]{};
+    };
+    std::vector<Tail> tail;
+    struct Evidence {
+        int end,limit;
+        Difference diff[2];
+    };
+    Evidence farthest;
+    int runner;
     const LocalModel* model;
     double penalty=0.;
     std::vector<double> cost,weights,mass,update;
@@ -67,6 +89,7 @@ class Stream {
         Route win;
         int count;
         double weight=0.,sum=0.,mass=0.,score=0.;
+        Route top{};
     };
     // exact and aligned separate deletion witnesses from cancellations.
     // deleted is the unedited erasure map, keep the current anchor's map.
@@ -112,32 +135,67 @@ class Stream {
         head[i]=int(repairs.size())-1;
     }
 
-    // Find the ages of the first three mismatching comparisons. The low
-    // end of each packed word holds its newest symbol.
-    template<bool Pairs>
-    void inspect(int r,int depth,bool defer) {
-        Difference d[2];
-        const int span=std::min(depth,r+1);
-        int count=0,limit=span;
-        for(int off=0;off<span;off+=lanes) {
-            Word bits=query[t-off]^key[r-off];
-            if(span-off<lanes)bits&=mask((span-off)*b);
-            while(bits) {
-                const int p=low_bit(bits);
-                if(count==(Pairs?2:1)){limit=off+age[p];break;}
-                d[count++]={off+age[p],p-age[p]*b};
-                bits&=bits-1;
+    // Advance this diagonal only on a request beyond the first word.
+    template<int Budget>
+    void extend(int shift,Difference* out,int count) {
+        if(tail.empty())tail.resize(n);
+        Tail& saved=tail[shift];
+        int stop=std::max(shift-1,saved.last);
+        Tail fresh;
+        int u=fresh.last=t-lanes;
+        int got=0;
+        while(u>stop && got<=Budget) {
+            Word w=query[u]^key[u-shift];
+            if(u-stop<lanes)w&=mask((u-stop)*b);
+            while(w && got<=Budget) {
+                const int j=low_bit(w);
+                fresh.diff[got++]={u-age[j],j-age[j]*b};
+                w&=w-1;
             }
-            if(bits)break;
+            u-=lanes;
         }
-        if(defer && limit==depth) {
-            pending.push_back(r);
-            return;
+        for(int j=0;got<=Budget && saved.diff[j].pos;++j)
+            fresh.diff[got++]=saved.diff[j];
+        saved=fresh;
+        for(int j=0;count<=Budget && j<got;++j)
+            out[count++]={t-fresh.diff[j].pos,fresh.diff[j].bit};
+    }
+
+    template<bool Pairs>
+    Evidence observe(int r) {
+        constexpr int budget=Pairs?2:1;
+        Word w=query[t]^key[r];
+        const Word one=w&(w-1),two=one&(one-1);
+        if(Pairs?two:one) {
+            const int l=std::min(r+1,age[low_bit(Pairs?two:one)]);
+            int p=low_bit(w),q=low_bit(one);
+            return {r,l,{{age[p],p-age[p]*b},{age[q],q-age[q]*b}}};
         }
+        return older<budget>(r,w);
+    }
+    template<int budget>
+    Evidence older(int r,Word w) {
+        Difference d[3]={{r+1,0},{r+1,0},{r+1,0}};
+        int count=0;
+        while(w) {
+            int p=low_bit(w);
+            d[count++]={age[p],p-age[p]*b};
+            w&=w-1;
+        }
+        if(r+1>lanes)extend<budget>(t-r,d,count);
+        return {r,d[budget].age,{d[0],d[1]}};
+    }
+
+    template<bool Pairs>
+    void record(const Evidence& f,int cap) {
+        const int r=f.end,limit=std::min(cap,f.limit);
+        const auto* d=f.diff;
+
+        upper=std::max(upper,limit);
         // The (budget+1)-st mismatch bounds how far this rival can
         // ever reach. A later rival also wins ties.
         if(r!=base.end)horizon=std::max(horizon,limit+(r>base.end));
-        const int h=count?d[0].age:span;
+        const int h=std::min(d[0].age,limit);
         if(h && (!Pairs || h>=index.floor[2])) {
             if(!Pairs || r>=index.disjoint(query[t],h,3))exact.push_back({h,r});
             // A simultaneous Q/K complement can restore a match
@@ -148,9 +206,9 @@ class Stream {
                 aligned.push_back({h,r});
             }
         }
-        if(!count)return;
+        if(h>=limit)return;
         const int qi=(t-h)*b+d[0].bit,ki=(n+r-h)*b+d[0].bit;
-        const int h1=count==2?d[1].age:limit;
+        const int h1=std::min(d[1].age,limit);
         if constexpr(!Pairs) {
             if(h1>h) {
                 const Route r1{h1,r};
@@ -166,25 +224,23 @@ class Stream {
             if(h1>=index.floor[1] &&
                r-h+h1>index.disjoint(query[t],h1,2))repair(ki,{h1,r});
         }
-        if(count<2 || limit<=h1 || limit<index.floor[2])return;
+        if(limit<=h1 || limit<index.floor[2])return;
+        // The four ways of assigning two mismatch bits. For a mixed
+        // repair, the changed key must touch every later witness. The
+        // latest untouched query word needs a single lookup per mask.
         const Route candidate{limit,r};
-        for(int i:{qi,ki})for(int j:{(t-h1)*b+d[1].bit,(n+r-h1)*b+d[1].bit}) {
-            // Outside the winning substrings the old match survives.
-            if(!(candidate>base || inside(base,symbol_of(i)) || inside(base,symbol_of(j))))continue;
-            const int nq=(i<m)+(j<m);
-            if(limit<index.floor[nq])continue;
-            if(limit<=lanes) {
-                Word target=query[t];
-                int newest=-1;
-                if(i<m)target^=Word(1)<<(h*b+d[0].bit);
-                else newest=r-h;
-                if(j<m)target^=Word(1)<<(h1*b+d[1].bit);
-                else newest=std::max(newest,r-h1);
-                int later=index.last(target,limit);
-                if(later>r && (newest<0 || later-limit>=newest))continue;
-            }
+        const int qj=(t-h1)*b+d[1].bit,kj=(n+r-h1)*b+d[1].bit;
+        auto put=[&](int i,int j) {
             joint.push_back({std::min(i,j),std::max(i,j),candidate});
-        }
+        };
+        if(index.last(key[r],limit)<=r)put(qi,qj);
+        if(limit<index.floor[1])return;
+        if(limit>lanes || index.last(query[t]^(Word(1)<<(h*b+d[0].bit)),limit)<r-h1+limit)
+            put(qi,kj);
+        if(limit>lanes || index.last(query[t]^(Word(1)<<(h1*b+d[1].bit)),limit)<r-h+limit)
+            put(ki,qj);
+        if(limit>=index.floor[0] && (candidate>base || inside(base,n+r-h) || inside(base,n+r-h1))
+                && index.last(query[t],limit)<r-h+limit)put(ki,kj);
     }
 
     int offset(Route r,int x)const {return x<n?t-x:r.end-(x-n);}
@@ -228,22 +284,20 @@ class Stream {
         const Route r=deleted[symbol_of(i)];
         return head[i]<0?r:std::max(r,repairs[head[i]].r);
     }
-    Route single_if_touched(int i)const {
-        return stamp[symbol_of(i)]==t?single(i):base;
-    }
     double delta(int end) {
         if(end==base.end)return 0.;
-        if(cost_stamp[end+1]!=t) {
-            double result=0.;
-            for(int j=0;j<b;++j) {
-                double a=end<0?empty[j]:(2*int(v[(end+1)*b+j])-1)*amplitude[j];
-                double z=base.end<0?empty[j]:(2*int(v[(base.end+1)*b+j])-1)*amplitude[j];
-                result+=g[t*b+j]*(a-z);
-                if(model)result+=.5*penalty*(a-z)*(a-z);
-            }
-            cost_stamp[end+1]=t;cost[end+1]=result;
+        return cost_stamp[end+1]==t?cost[end+1]:fill(end);
+    }
+    double fill(int end) {
+        double result=0.;
+        for(int j=0;j<b;++j) {
+            double a=end<0?empty[j]:(2*int(v[(end+1)*b+j])-1)*amplitude[j];
+            double z=base.end<0?empty[j]:(2*int(v[(base.end+1)*b+j])-1)*amplitude[j];
+            result+=g[t*b+j]*(a-z);
+            if(model)result+=.5*penalty*(a-z)*(a-z);
         }
-        return cost[end+1];
+        cost_stamp[end+1]=t;
+        return cost[end+1]=result;
     }
     double logit(int i) const {
         return i<m?model->q[i]:(i<2*m?model->k[i-m]:model->v[i-2*m]);
@@ -276,6 +330,7 @@ class Stream {
     void make_group(int x,Word bits) {
         Group a=group(x,bits,single(x*b+low_bit(bits)));
         a.score=delta(a.win.end);
+        if(a.repair>=0)a.top=repairs[a.repair].r;
         int j=int(groups.size());
         critical.push_back(j);
         groups.push_back(a);
@@ -302,6 +357,26 @@ class Stream {
         }
     }
 
+    // Every change away from the unedited address removes the same
+    // V row. Pool the source weights and emit that row once.
+    Group source{};
+    void transfer(Group& a, int end) {
+        payload(a,end,1);
+        if(base.end<0)return;
+        if(!source.count) {
+            const int row=(base.end+1)*b;
+            for(int j=0;j<b;++j) {
+                double h=2.*(2*int(v[row+j])-1)*amplitude[j]*g[t*b+j];
+                if(!h)continue;
+                double w=partner(2*m+row+j);
+                source.sum+=h*w;source.mass+=w;
+            }
+        }
+        source.count+=a.count;
+        source.weight+=a.weight;
+        a.sum+=source.sum;
+        a.mass+=source.mass;
+    }
     // One rectangle with a possible different value on equal bit numbers.
     // The latter covers the physical diagonal and simultaneous flips of
     // both sides of the same exact comparison.
@@ -316,6 +391,9 @@ class Stream {
             }
             return;
         }
+        many(a,c,h,diag);
+    }
+    void many(Group& a,Group& c,double h,double diag) {
         const bool self=&a==&c;
         Word common=h==diag?0:a.bits&c.bits;
         int matches=0;
@@ -362,13 +440,14 @@ class Stream {
         next.resize(joint.size());
         for(int p=0;p<int(joint.size());++p) {
             auto& v=joint[p];
-            Route ri=single_if_touched(v.i),rj=single_if_touched(v.j);
-            bool a=ri!=base,c=rj!=base;
+            auto active=[&](int i) {
+                return inside(base,symbol_of(i)) || (head[i]>=0 && repairs[head[i]].r>base);
+            };
+            bool a=active(v.i),c=active(v.j);
             if(!a && !c) {
                 if(!(v.r>base))continue;
                 if(links[v.i]<0)external.push_back(v.i);
             } else {
-                if(!(v.r>clip(ri,symbol_of(v.j))) || !(v.r>clip(rj,symbol_of(v.i))))continue;
                 if(!a)std::swap(v.i,v.j);
                 separate(v.i);
                 if(a && c)separate(v.j);
@@ -433,35 +512,46 @@ class Stream {
         Route w=single(x*b+low_bit(bits));
         if(w.end==base.end)return;
         Group a=group(x,bits,w);
-        payload(a,w.end,1);payload(a,base.end,-1);
+        transfer(a,w.end);
         if(a.mass || a.sum)members(a,[&](int j){add(j,a.sum,a.mass);});
     }
+    int depth_bound=0;
     void reduce_payload() {
         separate_payload=false;
-        if(base.length<=2)return;
-        // At depth d and beyond all surviving records must read exactly
-        // the original V. Keep one extra symbol on the base so it still
-        // wins the unedited row. All positive shorter lengths are exact.
-        const auto* value=v+(base.end+1)*b;
-        int d=1;
+        depth_bound=upper;
+        if(upper<=1 || (upper==2 && base.length==2))return;
+        // The leading payload can be introduced by a repair. Track
+        // the best reach of any OTHER payload in one pass.
+        int high=base.length,leader=base.end,other=0;
         auto check=[&](Route r) {
-            if(r.length>=d && r.end!=base.end &&
-               std::memcmp(value,v+(r.end+1)*b,b))d=r.length+1;
+            if(r.length<=other)return;
+            if(r.end==leader){high=std::max(high,r.length);return;}
+            if(leader<0) {leader=r.end;high=r.length;return;}
+            if(std::memcmp(v+(leader+1)*b,v+(r.end+1)*b,b)==0){
+                high=std::max(high,r.length);
+            } else if(r.length>high) {
+                other=high;
+                leader=r.end;
+                high=r.length;
+            } else other=r.length;
         };
-        for(auto r:aligned)check(r);
-        for(auto r:exact)check(r);
-        if(d+1>=base.length)return;
-        for(const auto& e:repairs)check(e.r);
-        for(const auto& e:joint)check(e.r);
-        if(d+1>=base.length)return;
+        int target=upper-1-(base.length==upper);
+        for(auto r:aligned){check(r);if(other>=target)return;}
+        for(auto r:exact){check(r);if(other>=target)return;}
+        for(const auto& e:repairs){check(e.r);if(other>=target)return;}
+        for(const auto& e:joint){check(e.r);if(other>=target)return;}
+        const int d=other+1;
+        int bound=d+(base.length>d);
+        depth_bound=std::min(high,bound);
+        if(high<=bound)return;
         for(int x:symbols) {
             Word bits=split[x];
             for(Word u=bits;u;u&=u-1)route_payload(x,u&-u);
             if(inside(base,x))route_payload(x,mask(b)^bits);
         }
         separate_payload=true;
-        base.length=d+1;
-        auto limit=[&](Route& r) {r.length=std::min(r.length,d+(r.end==base.end));};
+        base.length=std::min(base.length,bound);
+        auto limit=[&](Route& r) {r.length=std::min(r.length,d+(base.length>d && r.end==base.end));};
         // Shortening can create a recency tie in a repair list.
         // Restore the maximum at its head and rebuild single deletions.
         for(auto& r:exact)limit(r);
@@ -479,10 +569,96 @@ class Stream {
         }
         erase<false>(base,-1,-1,deleted);
     }
+    // At any one length, three later disjoint intervals cannot all
+    // be erased by two key edits. Query edits shorten them uniformly.
+    // This removes long lists that became redundant after value clipping.
+    void shorten_exact() {
+        if(int(exact.size())<=2*depth_bound+1)return;
+        latest.assign(depth_bound+1,-1);
+        for(auto r:exact)latest[r.length]=std::max(latest[r.length],r.end);
+        for(int i=1;i<=2;++i) {
+            local.assign(depth_bound+1,-1);
+            for(auto r:exact)if(r.end<=latest[r.length]-r.length)
+                local[r.length]=std::max(local[r.length],r.end);
+            latest.swap(local);
+        }
+        exact.erase(std::remove_if(exact.begin(),exact.end(),
+            [&](Route r){return r.end<latest[r.length];}),exact.end());
+    }
+    // Physical order puts all Q groups first. Keep this ordering linear
+    // even when there are many critical keys. The direct table costs at
+    // most the comparison budget on dense rows.
+    std::vector<int> by_bit;
+    void order() {
+        const int size=int(critical.size());
+        if(size<2)return;
+        if(size<=64 || int64_t(size)*log_capacity(size)<int64_t(2*t+1)*b) {
+            std::sort(critical.begin(),critical.end(),[&](int i,int j){return groups[i].id<groups[j].id;});
+            return;
+        }
+        by_bit.assign((2*t+1)*b,-1);
+        for(int j:critical) {
+            const int id=groups[j].id;
+            by_bit[id<m?id:id-m+(t+1)*b]=j;
+        }
+        int pos=0;
+        for(int j:by_bit)if(j>=0)critical[pos++]=j;
+    }
+
+    struct Bin {
+        double weight=0.,sum=0.,mass=0.;
+        int count=0;
+        void append(const Group& a) {
+            weight+=a.weight;
+            if(a.score) {
+                sum-=a.score*a.weight;
+                mass+=a.weight;
+                count+=a.count;
+            }
+        }
+    };
+    std::vector<Bin> bins;
+    int key_start,window;
+    void distant() {
+        // Distant key groups cannot occur in the same length-bounded
+        // prefix. At least one lives outside the unedited winner and is
+        // a promotion. The pair therefore reads the stronger single.
+        // H is minus the weaker score. For equal promotion lengths the
+        // key farther right has the later winning end.
+        const int size=int(critical.size());
+        key_start=size;
+        // Every retained route uses at most depth_bound adjacent
+        // symbols. At most b critical groups share a symbol.
+        window=std::max(1,depth_bound*b);
+        if(size<=window || groups[critical[size-window-1]].x<n)return;
+        key_start=0;
+        while(groups[critical[key_start]].x<n)++key_start;
+        auto len=[&](const Group& a){return a.win>base?a.win.length:0;};
+        for(int step:{1,-1}) {
+            bins.assign(depth_bound+1,{});
+            int lo=step==1?key_start:size-1;
+            int hi=step==1?size:key_start-1;
+            for(int j=lo+step*window;j!=hi;j+=step) {
+                Group& a=groups[critical[j]];
+                const Group& c=groups[critical[j-step*window]];
+                bins[len(c)].append(c);
+                const int cut=len(a)+(step==1);
+                for(int h=0;h<cut;++h) {
+                    a.sum+=bins[h].sum;
+                    a.mass+=bins[h].mass;
+                    stats[3]+=uint64_t(a.count)*bins[h].count;
+                }
+                if(a.score)for(int h=cut;h<=depth_bound;++h) {
+                    a.sum-=a.score*bins[h].weight;
+                    a.mass+=bins[h].weight;
+                }
+            }
+        }
+    }
     void contract(Group& a,int offset) {
         Route win=a.win;
         if(!separate_payload && win.end!=base.end) {
-            payload(a,win.end,1);payload(a,base.end,-1);
+            transfer(a,win.end);
         }
         const double u=a.score;
         erase<true>(win,a.x,a.repair,keep);
@@ -492,12 +668,22 @@ class Stream {
 
         auto apply=[&](Group& c) {
             Route r=inside(win,c.x)?keep[c.x]:win;
-            if(c.repair>=0 && repairs[c.repair].r>r) {
-                if(!inside(repairs[c.repair].r,a.x))r=repairs[c.repair].r;
+            if(c.top>r) {
+                if(!inside(c.top,a.x))r=c.top;
                 else for(int p=c.repair;p>=0;p=repairs[p].next)
                     r=std::max(r,clip(repairs[p].r,a.x));
             }
             r=std::max(r,joint_route[c.id]);
+            if(a.count==1 && c.count==1) {
+                if(a.bits==c.bits)r=std::max(r,cancellation(a.x,c.x));
+                double h=(delta(r.end)-u)-c.score;
+                if(h) {
+                    a.sum+=h*c.weight;a.mass+=c.weight;
+                    c.sum+=h*a.weight;c.mass+=a.weight;
+                    ++stats[3];
+                }
+                return;
+            }
             const double z=c.score;
             const double h=(delta(r.end)-u)-z;
             double diag=h;
@@ -508,7 +694,9 @@ class Stream {
             }
             rectangle(a,c,h,diag);
         };
-        for(int j=offset+(a.count==1);j<int(critical.size());++j)
+        const int stop=offset<key_start?int(critical.size()):
+            offset+std::min(window,int(critical.size())-offset);
+        for(int j=offset+(a.count==1);j<stop;++j)
             apply(groups[critical[j]]);
         // Entries outside the critical square have zero single response.
         // Accumulate only the bits that can modify this anchor's winner.
@@ -575,6 +763,7 @@ class Stream {
             used[y]=0;
             if(inside(base,y) || (head[j]>=0 && repairs[head[j]].r>base))continue;
             Group c{y,j,head[j],Word(1)<<(j-y*b),base,1,partner(j)};
+            if(c.repair>=0)c.top=repairs[c.repair].r;
             apply(c);
             if(c.mass || c.sum)add(j,c.sum,c.mass);
         }
@@ -607,30 +796,33 @@ class Stream {
         // survives, even the best repaired rival loses. Otherwise the
         // first new mismatch is inside that prefix. Both cases preserve
         // the read endpoint, including after simultaneous Q/K flips.
-        horizon=1;
+        horizon=1;upper=0;
         // Start beyond the matched prefix, and no shallower than
         // any full prefix index used for disjoint-witness pruning.
         int depth=std::max(lanes,base.length+1);
+        // One streaming maximum suffices. All but the farthest end
+        // are final at observation time or when displaced. Only that
+        // last end can be cut just beyond its strongest rival.
+        runner=depth;
+        farthest.end=-1;
+        auto offer=[&](int r) {
+            auto e=observe<Pairs>(r);
+            if(e.limit>=depth) {
+                if(farthest.end<0){farthest=e;return;}
+                if(e.limit>farthest.limit)std::swap(e,farthest);
+                runner=std::max(runner,e.limit+1);
+            }
+            record<Pairs>(e,n);
+        };
         index.visit<Pairs>(t,query[t],base.length,base.end,[&](int r) {
             ++stats[1];
-            if(r!=base.end)inspect<Pairs>(r,depth,true);
+            if(r!=base.end)offer(r);
         });
-        if(!pending.empty()) {
-            // A repaired alignment may be far longer than the original
-            // winner. Double the common prefix limit while at least two
-            // rivals reach it. At the last unique survivor its unobserved
-            // tail can never decide which payload is read.
-            if(base.length)inspect<Pairs>(base.end,depth,true);
-            while(pending.size()>1) {
-                depth=std::min(n,depth*2);
-                frontier.swap(pending);
-                pending.clear();
-                for(int r:frontier)inspect<Pairs>(r,depth,true);
-            }
-            if(!pending.empty())inspect<Pairs>(pending[0],depth,false);
-            pending.clear();
+        if(farthest.end>=0) {
+            if(base.length)offer(base.end);
+            record<Pairs>(farthest,runner);
         } else if(horizon<base.length) {
-            base.length=horizon;
+            base.length=horizon;upper=std::max(upper,base.length);
             exact.push_back(base);
             if constexpr(Pairs) {
                 // Single repairs may already have registered owners
@@ -640,7 +832,7 @@ class Stream {
                 length_stamp[base.end]=t;
                 aligned.push_back(base);
             }
-        } else if(base.length)inspect<Pairs>(base.end,std::max(lanes,horizon),false);
+        } else if(base.length)record<Pairs>(observe<Pairs>(base.end),std::max(lanes,horizon));
         if constexpr(Pairs)for(int a=0;a<base.length;++a){include(t-a);include(n+base.end-a);}
         stats[2]+=joint.size();
         erase<false>(base,-1,-1,deleted);
@@ -659,6 +851,7 @@ class Stream {
         }
         if constexpr(Pairs) {
             reduce_payload();
+            shorten_exact();
             if(!joint.empty() && links.empty())links.assign(2*m,-1);
             link_pairs();
             if(joint_route.empty() && (!symbols.empty() || !external.empty()))joint_route.resize(2*m);
@@ -679,12 +872,17 @@ class Stream {
             for(auto& a:groups) {
                 if(a.score)members(a,[&](int i){first[i]+=a.score;});
             }
-            std::sort(critical.begin(),critical.end(),[&](int i,int j){return groups[i].id<groups[j].id;});
+            order();
+            distant();
             for(int j=0;j<int(critical.size());++j)contract(groups[critical[j]],j);
             critical.clear();weak_repairs.clear();
             emit_external();
             for(const auto& a:groups)if(a.mass || a.sum)
                 members(a,[&](int i){add(i,a.sum,a.mass);});
+            if(source.count) {
+                payload(source,base.end,-1);
+                source={};
+            }
             for(int i:touched) {
                 second[i]+=model->symmetric ? 0.5*update[i]/mass[i] : update[i]/(1.+mass[i]);
                 update[i]=mass[i]=0.;

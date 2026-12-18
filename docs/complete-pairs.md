@@ -58,9 +58,9 @@ The [factorization proof](paired-erasures.md) expresses the two-edit
 winner as the maximum over surviving exact prefixes, one-repair prefixes
 clipped at the other symbol and joint exceptions. The C++ kernel builds
 these lists from one posting lookup pass per active row. The same index
-handles the first-only call at search radius one. The current
-[endpoint bound and measurements](winner-horizon.md) cover the additional
-competition cutoff. See the [earlier timings](sparse-erasures.md)
+handles the first-only call at search radius one. The [endpoint bound](winner-horizon.md#endpoint-certificate)
+preserves addresses. The [current analysis](competition.md) explains
+the subsequent value bound and contraction of distant key pairs. See the [earlier timings](sparse-erasures.md)
 for comparisons with the [earlier per-bit implementation](https://github.com/xiaoiecc/qkv-rosa-fast-exact-backward/tree/14473a484f8928b1d442290c25f0b8bd0ebd497c).
 
 ### Which endpoints have to be inspected?
@@ -78,9 +78,9 @@ extends beyond a packed word. For wide symbols the index can instead
 partition the newest symbol into three disjoint bit fields. At least one
 field survives two changes and every hit is verified. These layouts feed
 the same factorization. Each end enters the comparison at most once per row.
-Compare the unprojected streams up to the first three mismatching
-bits or the certified endpoint bound. Only candidates still competing
-at the current depth need a deeper round of comparisons.
+Inspect the newest packed word and recover any remaining mismatches
+from a [cache along the same lag](competition.md#sharing-mismatch-history-along-a-diagonal).
+Keep the farthest-reaching end pending until its strongest rival is known.
 
 At shorter depths the index can reject entire lists or their old tails.
 The precise conditions follow from two observations.
@@ -159,10 +159,13 @@ prefix list and add its single-repair list. One pass computes the best
 survivor for every possible second symbol erasure, using the linear
 latest-end scan from the [proof](paired-erasures.md).
 
-For a pair of critical groups the other group's surviving repairs and
-the two-repair records complete the maximum. Handle each unordered pair
-once. A matched-bit restoration between a Q and K symbol is a diagonal
-inside that rectangle. Their positions determine a unique alignment.
+For critical groups the other group's surviving repairs and
+the two-repair records complete the maximum. For distant K groups
+[the better single wins](competition.md#when-a-dense-block-is-a-prefix-sum).
+Two histogram scans accumulate their contributions and count each
+unordered pair once. Process the remaining unordered pairs explicitly.
+A matched-bit restoration between a Q and K symbol is a diagonal
+inside its group rectangle. Their positions determine a unique alignment.
 The physical self-diagonal is always excluded. The kernel sums partner
 weights inside rectangles and applies unequal diagonal values separately,
 including for counts of nonzero interactions.
@@ -178,7 +181,7 @@ responses vanish.
 
 When several long records read the same payload, the kernel first
 contracts interactions between V bits and the **actual** single-edit
-routes. It can then [shorten competition between identical values](winner-horizon.md#which-terms-need-the-physical-address)
+routes. It can then [shorten competition between identical values](competition.md#separate-addresses-from-values)
 without losing any physical V partner. This can require a second
 baseline deletion map while eliminating many anchor maps.
 
@@ -203,13 +206,18 @@ work per group pair or exceptional symbol. Its repair list scans have
 total size $O(t)$ per anchor. In particular, an unsplit multi-bit group
 has no single repairs. The weighted diagonal code can rescan partner
 weights to avoid a dominant-term subtraction for at most one member per
-side. Locating the first three mismatches directly costs at most $O(t^2)$
-word comparisons per row. Including payload scores gives the conservative
+side. Diagonal caching limits mismatch work to
+quadratic time over the entire stream. Including payload scores gives the conservative
 whole-stream time bound
 
 $$
 O(T^3 b+T^2 b^2).
 $$
+
+For fixed bit width and bounded competition between different payloads,
+the [sharper bound](competition.md#accounting-for-the-rest-of-the-work)
+is quadratic with fixed posting widths. This includes some highly
+repetitive inputs.
 
 Peak auxiliary storage is $O(Tb+TD)$ words, with $D$ indexed depths.
 Each list has at most $T$ links and the head arrays grow geometrically
@@ -219,7 +227,7 @@ choice between two training kernels.
 
 For iid uniform K and arbitrary Q and V at fixed width, the expected
 bit-score time is $T\,\mathrm{polylog}(T)$ in a word RAM model with
-packing and lookup widths growing with $\log T$. The [proof](winner-horizon.md#a-bound-uniform-over-queries)
+packing and lookup widths growing with $\log T$. The [proof](competition.md#accounting-for-the-rest-of-the-work)
 uses a distance bound between distinct K suffixes and simultaneous
 posting-list bounds for every query word. Each parallel route lane uses
 its own index and scratch space. Highly repetitive K can defeat the bound.

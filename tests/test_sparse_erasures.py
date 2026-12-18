@@ -72,6 +72,32 @@ class SparseErasureTest(unittest.TestCase):
         actual = _contract(cache, g[None, None], None, 0., symmetric=True)
         np.testing.assert_allclose(np.array(actual[:3]).ravel(), wanted, atol=1e-12)
 
+    def test_distant_key_promotions(self):
+        # An isolated K repair ties all other repairs of the same
+        # length. The later key wins. Include a long competing run,
+        # an edit inside the baseline and signed V partners.
+        for b, period in [(1, 1), (2, 1), (2, 3), (3, 4)]:
+            n = 14
+            z = np.ones((3, n, b))
+            z[0, ::period, 0] = -1.
+            z[0, -1, 0] = -1.
+            z[2, ::2, 0] = -1.
+            g = np.zeros((n, b))
+            g[-1] = 2.**np.arange(b)
+            self.check_all(z, g)
+            z[1, 3, 0] = -1.
+            self.check_all(z, g)
+
+    def test_long_repaired_plateau(self):
+        # Only the Q repair and repairs on distinct K addresses expose
+        # these long prefixes. The unedited output is null.
+        n, b = 15, 2
+        z = np.ones((3, n, b))
+        z[0, -1, 0] = -1.
+        g = np.zeros((n, b))
+        g[-1] = [2., -5.]
+        self.check_all(z, g)
+
     def test_against_unpruned_erasure_product(self):
         # The dense oracle never consults the index or its prefix cutoffs.
         rng = np.random.default_rng(163)
