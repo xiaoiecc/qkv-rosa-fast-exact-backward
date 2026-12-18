@@ -175,6 +175,25 @@ CPU PyTorch 2.16，单线程，Xeon Platinum 8370C。同一任务下使用同一
 
 独立的 19631 种子在每次前向前将每一物理行及其偏置乘 $2^k$，其中 $k$ 从 −60 到 60 均匀独立抽取。对照模型不动。全部 2,192 对训练步的输出逐位相同，更新后所有参数最大绝对差为零。另有双精度非二进制缩放和恢复优化器状态的单元测试。[轨迹记录](../research/results/subset-scale.csv)
 
+### float32 的指数与尾数
+
+[额外三组对照](../research/subset_rounding.py)把尺度效应和方向舍入分开。在建立更新器后、第一次前向前，对每一行独立抽 $s=10^U$，其中 $U$ 在 $[-6,6]$ 上均匀。把同一个 float32 数分解成 $s=m\,2^k$，$1\le m<2$。三组分别保持原行、乘完整的 $s$、只乘 $m$。对可正常表示、无上下溢的二进制数，移位不改变有效位，$\mathrm{fl}(sw)=2^k\mathrm{fl}(mw)$。乘尾数本身却能在每个坐标上产生不同的舍入，从而改变行的方向。
+
+19601–19608 和 19631 共 9 个种子、8 个任务、19,728 步，完整倍率和只乘尾数两组的模型输出及更新后参数逐步完全相同。对前八个种子，乘完整倍率和完全不缩放相比，64 条轨迹中有 33 条出现过不同的输出。下表列的是这批种子的平均损失变化，正数表示缩放后变差。
+
+| 任务 | 分叉种子数 | 全程训练变化 | 验证变化 |
+|---|---:|---:|---:|
+| 8 位复制 LM | 8 | +.010010 | −.028508 |
+| 4 位复制 LM | 8 | +.003410 | −.000862 |
+| 检索 | 0 | 0 | 0 |
+| 检索分类 | 0 | 0 | 0 |
+| 密集检索 | 2 | −.018519 | −.113959 |
+| 上下文回忆 | 0 | 0 | 0 |
+| 周期复制 | 7 | +.001557 | −1.31e-7 |
+| 代码 LM | 8 | −.002804 | −.001878 |
+
+密集检索结果主要由 19604 决定。第一步参数的最大差为 $5.96\times10^{-8}$，第 41 步首次出现不同输出，验证从 .91197 变为 .000304。代码模型验证变化范围为 −.01664 至 +.00770。没有据此改动模型或挑选尺度。实验支持消除了跨数量级的行长效应，不能保证任意 float32 重缩放都保持原始轨迹。[全部记录](../research/results/subset-rounding.csv)
+
 ### 速度和适用范围
 
 计时包括清梯度、硬前向、损失、反向和所有参数更新。排除建模、数据生成和验证。每个任务取三个种子的进程 CPU 秒中位数，轮换顺序，单进程绑核。测试机也在运行其他任务，三个重复只能说明量级。计时基线使用原始初始化。Path 指之前的末层硬损失扫描。
@@ -219,6 +238,7 @@ python research/benchmark_subset.py timing > research/results/subset-timing.csv
 python research/benchmark_subset.py code-timing > research/results/subset-code-timing.csv
 python research/subset_kernel.py > research/results/subset-kernel.csv
 python research/subset_scale.py > research/results/subset-scale.csv
+python research/subset_rounding.py --workers 7 > research/results/subset-rounding.csv
 python research/report_subset.py
 ~~~
 

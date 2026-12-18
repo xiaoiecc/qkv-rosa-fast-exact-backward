@@ -64,6 +64,30 @@ def loss():
     comparisons(fresh, ['code'], NEW, ['subset', 'subset:adam', 'subset:no_conflict'])
 
 
+def rounding():
+    rows = read('subset-rounding')
+    assert len(rows) == 72
+    assert {(r['task'], r['seed']) for r in rows} == {
+        (t, seed) for t in (*TASKS, 'code') for seed in (*NEW, 19631)}
+    controls = grid('subset-unit', TASKS, NEW, UNIT)
+    controls.update(grid('subset-code-unit', ['code'], NEW, UNIT))
+    for r in rows:
+        assert r['steps'] == (512 if r['task'] == 'code' else 240)
+        assert bool(r['unequal']) == bool(r['first_changed'])
+        if r['seed'] in NEW:
+            ref = controls[r['task'], r['seed'], 'subset']
+            for metric in ('train', 'validation'):
+                assert r[metric] == ref[metric], (r, metric)
+    print('exponent checks', int(sum(r['steps'] for r in rows)))
+    for t in (*TASKS, 'code'):
+        group = [r for r in rows if r['task'] == t and r['seed'] in NEW]
+        print(t, 'changed trajectories', sum(bool(r['unequal']) for r in group))
+        for m in ('train', 'validation'):
+            diffs = [r['scaled_'+m]-r[m] for r in group]
+            print(m, 'mean change, median, min, max', sum(diffs)/len(diffs),
+                  median(diffs), min(diffs), max(diffs))
+
+
 def scale_and_cost():
     rows = read('subset-scale')
     assert len(rows) == 8 and {r['task'] for r in rows} == {*TASKS, 'code'}
@@ -84,3 +108,4 @@ def scale_and_cost():
 if __name__ == '__main__':
     loss()
     scale_and_cost()
+    rounding()
