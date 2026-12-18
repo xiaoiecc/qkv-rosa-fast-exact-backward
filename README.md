@@ -23,6 +23,27 @@ optimizer.step()
 
 [从四次方朴素做法开始的中文教程](ALGORITHM.zh-CN.md) · [English derivation](ALGORITHM.md) · [Formal proof](docs/subquadratic-proof.md)
 
+## Real loss along a shared QKV update
+
+[Derivation and measured limits](docs/projection-path.md) · [Sparse CPU trace](conv_rosa_transformer/projection_path.py) · [Differentiable integral](research/path_integral.py) · [Training study](research/benchmark_path.py)
+
+For fixed projection inputs, every logit crosses zero at most once on
+a straight parameter update. The incremental matcher traces all stable
+hard outputs on that segment, respecting shared weights and simultaneous
+flips. A batch of changed rows suffices for an arbitrary row-separable
+nonlinear loss. The uniform integral includes every interaction order
+on this trajectory. Its endpoint derivatives are exact away from ties.
+At a splitting tie the right derivative depends on the chosen direction.
+
+The training study evaluates the real loss after a Witness/AdamW
+proposal and selects a feasible final-layer step. It uses no sign
+slope. On 16 new seeds of next-byte prediction, validation loss was
+2.3420 vs 2.3530 for standard Soft, 2.3554 for narrow Soft and 2.3412
+for Witness. With unit initial affine rows these became 2.3232, 2.3300,
+2.3262 and 2.3202. The step correction improves some retrieval tasks
+but costs more than Witness and can worsen periodic copy. The default
+backward and optimizer are unchanged.
+
 ## Joint perturbations of hard winners
 
 ```python

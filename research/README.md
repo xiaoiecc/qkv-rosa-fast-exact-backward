@@ -12,6 +12,11 @@ They use the current public layer; they do not implement a credit engine.
 [中文结果](../docs/subquadratic-results.zh-CN.md) ·
 [Reproduction commands](../benchmarks/README.md)
 
+The [projection path study](../docs/projection-path.md) traces hard
+winners along realizable affine updates, differentiates integrated
+row losses and tests transfer to the next batch. It includes a direct
+native replay benchmark and matched initialization controls.
+
 The [shared-shift study](../docs/shift.md) includes the probability law,
 its tests and commands for reproducing the tables. The training controls
 use [the same models and initialization](complete_training.py). The

@@ -308,3 +308,19 @@ ROSA_EXPORT int rosa_shift_credit(int streams,int groups,int n,int b,
         return 0;
     } catch(const std::bad_alloc&) {return 2;}catch(...) {return 3;}
 }
+
+#include "projection_path.h"
+
+// Positive result: record count. Zero: grow the caller-owned buffers.
+// Negative: invalid arguments, non-finite endpoint or allocation failure.
+ROSA_EXPORT int rosa_projection_path(int batch,int n,int c,int bits,
+    const float* start,const float* end,int capacity,double* times,
+    int32_t* rows,int32_t* prev,int8_t* signs,int64_t* counts) {
+    try {
+        if(batch<=0 || n<=0 || c<=0 || bits<1 || bits>64 || c%bits ||
+           int64_t(batch)*n>std::numeric_limits<int>::max()/3/c ||
+           capacity<batch*n || !start || !end || !times || !rows || !prev ||
+           !signs || !counts) return -1;
+        return rosa_path::trace(batch,n,c,bits,start,end,capacity,times,rows,prev,signs,counts);
+    } catch(const std::bad_alloc&) {return -3;} catch(...) {return -4;}
+}
