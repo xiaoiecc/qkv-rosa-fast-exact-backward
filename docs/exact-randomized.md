@@ -1,6 +1,6 @@
 # Exact randomization: cache work, preserve the answer
 
-[中文](exact-randomized.zh-CN.md) · [Algorithm](../ALGORITHM.md) · [Approximate backward](randomized-backward.md) · [Measurements](subquadratic-results.md)
+[中文](exact-randomized.zh-CN.md) · [Algorithm](causal-interval-credit.md) · [Approximate backward](randomized-backward.md) · [Measurements](causal-interval-results.md)
 
 `randomized=True` enables a bounded cache inside the same suffix-index algorithm. It does not sample bit edits, candidate matches, rows, or channels. Complete keys are verified before a cached result is used, and a miss executes the ordinary exact query. With fixed inputs, credit rule, and other seeds, switching this option on and off leaves the complete backward outputs bitwise identical.
 
@@ -65,4 +65,4 @@ The current complete engine batches interval sums and uses FFT where appropriate
 
 `backward_mode="approximate"` is the separate choice that permits a statistical estimate. It samples complete residual rows, or explicitly selected numerical channels, after the relevant route maxima are resolved. `randomized=True` alone enables neither estimator.
 
-[The deletion oracle](../tests/cpp/subquadratic_delete.cpp) compares cache-on and cache-off outputs bytewise while checking both against literal routing. [The native integration tests](../tests/test_subquadratic_engine.py) exercise the complete training entry. Current speed and numerical error belong in [the measured results](subquadratic-results.md), not in a claim that randomization always wins.
+[The deletion oracle](../tests/cpp/subquadratic_delete.cpp) compares cache-on and cache-off outputs bytewise while checking both against literal routing. [The native integration tests](../tests/test_subquadratic_engine.py) exercise the complete training entry. Current speed and numerical error belong in [the measured results](causal-interval-results.md), not in a claim that randomization always wins.

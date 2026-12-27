@@ -1,8 +1,8 @@
 # Standalone C++ training API
 
-[Training guide](native-training.md) · [Algorithm](../ALGORITHM.md) · [Current measurements](subquadratic-results.md)
+[Training guide](native-training.md) · [Algorithm](causal-interval-credit.md) · [Current measurements](causal-interval-results.md)
 
-One C++17 implementation provides the hard forward and subquadratic credit computation. The C complete and approximate backward functions are entry points into that same engine. There is no engine selector. Python performs projections, array/device conversion, and normal autograd bookkeeping; a batch/group collection is processed in one native call.
+One C++17 implementation provides the hard forward and interval credit computation. The C complete and approximate backward functions are entry points into that same engine. There is no engine selector. Python performs projections, array/device conversion, and normal autograd bookkeeping; a batch/group collection is processed in one native call.
 
 Public declarations: [training.h](../conv_rosa_transformer/csrc/training.h). Implementation: [training_impl.h](../conv_rosa_transformer/csrc/training_impl.h). NumPy adapter: [native_training.py](../conv_rosa_transformer/native_training.py).
 
@@ -159,4 +159,4 @@ Use the header constants rather than literals when allocating counters: forward 
 
 The authoritative names are `TRAINING_COUNTER_NAMES`, `SUBQUADRATIC_COUNTER_NAMES`, and `APPROXIMATION_COUNTER_NAMES` in [native_training.py](../conv_rosa_transformer/native_training.py). Structural counters cover AP pieces/events, Q heavy/light work, long anchors, short dictionaries, correlations, range blocks/fringes, cache probes/hits, and sampled channels. Workspace accounting is diagnostic allocated-buffer accounting, not a measurement of process peak RSS.
 
-Approximation diagnostics distinguish the residual population, selected rows, complete residual evaluation, extra joint replays, and channel sampling. A complete-residual flag is not a bitwise-compatibility flag: complete numerical grouping still has the stated floating contract. Counters should accompany [measured time and error](subquadratic-results.md), not substitute for them.
+Approximation diagnostics distinguish the residual population, selected rows, complete residual evaluation, extra joint replays, and channel sampling. A complete-residual flag is not a bitwise-compatibility flag: complete numerical grouping still has the stated floating contract. Counters should accompany [measured time and error](causal-interval-results.md), not substitute for them.

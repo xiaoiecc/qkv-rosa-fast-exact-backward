@@ -1,4 +1,6 @@
-# 当前 C++ 引擎：速度、误差与适用边界
+# 早期次二次算法的速度、误差与适用边界
+
+> 历史版本。当前实现见[联合扰动训练](subset.md)与[单比特区间算法](causal-interval-credit.md)。
 
 [English](subquadratic-results.md) · [算法教程](../ALGORITHM.zh-CN.md) · [复现命令](../benchmarks/README.md)
 

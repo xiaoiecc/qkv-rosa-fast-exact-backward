@@ -1,8 +1,10 @@
 # Algorithm reference and implementation map
 
+> Historical snapshot. See [joint training](subset.md) and [causal intervals](causal-interval-credit.md) for the current implementation.
+
 [中文](algorithm-reference.zh-CN.md) · [Derivation](../ALGORITHM.md) · [Full proof](subquadratic-proof.md) · [Deletion proof](subquadratic-deletion-proof.md)
 
-The repository's one backward engine is the subquadratic construction taught in [ALGORITHM.md](../ALGORITHM.md). This page records contracts and points to the corresponding source and independent tests. It does not describe a second implementation.
+This page maps the [earlier subquadratic construction](../ALGORITHM.md) to its code and tests.
 
 ## Mathematical contract
 

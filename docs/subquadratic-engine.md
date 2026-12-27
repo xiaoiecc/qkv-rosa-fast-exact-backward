@@ -1,8 +1,10 @@
 # The native subquadratic engine
 
+> Historical snapshot. See [joint training](subset.md) and [causal intervals](causal-interval-credit.md) for the current implementation.
+
 [中文](subquadratic-engine.zh-CN.md) · [Main tutorial](../ALGORITHM.md) · [Full proof](subquadratic-proof.md)
 
-The current algorithm is taught in [ALGORITHM.md](../ALGORITHM.md), from the literal fourth-power all-flip implementation through shared deletion, periodic occurrence profiles, Q heavy/light repair, short K dictionaries, long K anchors, and streamed numerical contraction. It is the repository's only backward engine.
+This page maps the [earlier subquadratic construction](../ALGORITHM.md) to its code and tests.
 
 The [reference map](algorithm-reference.md) connects its invariants to the C++ files and independent tests. The [training guide](native-training.md) covers first-order credit, diagonal trust and joint bits, exact randomized caching, and explicit approximation. Current complete-backward timings and error measurements are in [the results](subquadratic-results.md).
 

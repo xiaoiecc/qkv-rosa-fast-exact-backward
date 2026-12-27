@@ -1,8 +1,10 @@
 # 算法参考与实现索引
 
+> 历史版本。当前实现见[联合扰动训练](subset.md)与[单比特区间算法](causal-interval-credit.md)。
+
 [English](algorithm-reference.md) · [完整推导](../ALGORITHM.zh-CN.md) · [形式证明](subquadratic-proof.md) · [删除证明](subquadratic-deletion-proof.md)
 
-仓库唯一的反向引擎是 [ALGORITHM.zh-CN.md](../ALGORITHM.zh-CN.md) 中的次二次构造。本页记录接口约定，把关键不变量对应到源码、证明和独立测试，不再另讲一套实现。
+本页保留 [早期次二次算法](../ALGORITHM.zh-CN.md) 的实现索引与测试约定。
 
 ## 数学约定
 

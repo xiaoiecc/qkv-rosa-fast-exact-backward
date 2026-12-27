@@ -1,0 +1,9 @@
+task,seed,steps,unequal_outputs,max_parameter_difference
+copy_lm8,19631,240,0,0.0
+copy_lm4,19631,240,0,0.0
+retrieval,19631,240,0,0.0
+retrieval_classification,19631,240,0,0.0
+dense_retrieval,19631,240,0,0.0
+context_recall,19631,240,0,0.0
+periodic_copy,19631,240,0,0.0
+code,19631,512,0,0.0

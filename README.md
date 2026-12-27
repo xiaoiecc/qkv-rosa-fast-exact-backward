@@ -1,99 +1,74 @@
-# QKV-ROSA exact counterfactual backpropagation
+# Hard QKV-ROSA
 
-QKV-ROSA retrieves the payload after the latest causal longest-suffix match. The default C++17 backward evaluates the finite change from every Q/K/V bit flip. One interval algorithm computes Q/K credit for all packed widths from 1 to 64 bits. It contracts inactive time gaps, accumulates one-symbol contributions by class and queries longer suffixes through an exact index. For independent uniform keys and an independent query stream, the expected time is $\widetilde O(T)$ at fixed width and joint budget. The general worst-case time bound is $\widetilde O(T^2)$ at fixed width and joint budget.
+[简体中文](README.zh-CN.md) · [Training derivation](docs/subset.md) · [Exact bit credits](docs/causal-interval-credit.md) · [Research & reproduction](research/README.md)
 
-[Algorithm and complexity](docs/causal-interval-credit.md) · [Random QKV, full training steps and regressions](docs/causal-interval-results.md)
+QKV-ROSA finds the longest matching suffix in the causal key history, breaks ties by the latest endpoint and reads the following value. An empty match has a learned payload. This repository implements the hard read on CPU and exposes two distinct training objectives.
 
-The layer fits an ordinary PyTorch model and optimizer:
+| Goal | Python API | What the backward computes |
+| --- | --- | --- |
+| Train the Q/K/V projections directly | `SubsetQKVRosa` with `SubsetStep` | Integrates joint perturbations over all suffix lengths and nonempty bit subsets. Uses a conditional candidate readout as a surrogate. |
+| Measure the effect of each hard bit flip | `NBitQKVRosa(…, credit_order="first")` | Projects each exact single-bit output change onto the incoming adjoint. The logit mapping is a separate step. |
+
+Both use the same CPU core. The joint update has one execution path, with no Witness initialization, margin sort, sign slope or QKV learning rate.
+
+## Install
+
+From the checkout, use Python 3.10+ and a C++17 compiler. Install a compatible PyTorch build first if you need a particular distribution.
+
+```bash
+python -m pip install .
+python examples/quickstart.py
+```
+
+First use builds the native library from the bundled sources. Set `CXX` to select a compiler. On Windows use an x64 Visual Studio developer shell or set `CXX` to a compatible MinGW compiler. The default cache is under `$XDG_CACHE_HOME/qkv-rosa` (normally `~/.cache/qkv-rosa`) or `%LOCALAPPDATA%\qkv-rosa` on Windows. Set `ROSA_CACHE_DIR` to use a different writable directory.
+
+## One joint update
 
 ```python
 import torch
-from conv_rosa_transformer.rosa_layer import NBitQKVRosa
+from qkv_rosa import SubsetQKVRosa, SubsetStep
 
-layer = NBitQKVRosa(channels=128, n_bits=8)
-optimizer = torch.optim.AdamW(layer.parameters(), lr=1e-3)
-x = torch.randn(2, 32, 128)
-target = torch.randn_like(x)
+model = SubsetQKVRosa(channels=32, n_bits=8)
+qkv = SubsetStep(model)
+other = torch.optim.AdamW(qkv.other_parameters(model), lr=0.003)
+x, target = torch.randn(2, 3, 64, 32)
 
-optimizer.zero_grad(set_to_none=True)
-loss = (layer(x) - target).square().mean()
+qkv.zero_grad()
+other.zero_grad(set_to_none=True)
+loss = (model(x) - target).square().mean()
 loss.backward()
-optimizer.step()
+other.step()
+qkv.step()
 ```
 
-[从四次方朴素做法开始的中文教程](ALGORITHM.zh-CN.md) · [English derivation](ALGORITHM.md) · [Formal proof](docs/subquadratic-proof.md)
+Inputs have shape `[batch, time, channels]` on CPU in float32 or float64. The width `n_bits` must divide `channels` and be in 1–64. Set up any tied modules before creating the optimizers. Use one combined backward and checkpoint the model and both optimizers. AdamW here updates the remaining continuous parameters.
 
-## One engine, three independent choices
+For the ordinary PyTorch layer, [the integration guide](conv_rosa_transformer/README.md) explains the default selected-pair rule and how to request single-bit or complete pair credits. Existing `conv_rosa_transformer` imports remain valid.
 
-```python
-layer = NBitQKVRosa(
-    channels=128, n_bits=8,
-    credit_order="second",      # diagonal trust + selected joint-bit blocks
-    randomized=True,            # compatible deterministic exact result
-    backward_mode="exact",      # complete credit evaluation, no sampling
-)
+## What the experiments show
 
-first_order = NBitQKVRosa(128, 8, credit_order="first")
+Across eight tasks and 16 paired seeds per task, the following counts compare **task means** at unit-row initialization. Speedups are geometric means for a full training step on one CPU thread.
 
-approximate = NBitQKVRosa(
-    128, 8, credit_order="second", backward_mode="approximate",
-    approximation_rows=32, approximation_channels=0,
-)
-```
+| PyTorch baseline | Lower full-run training loss | Lower late training loss | Lower validation loss | Step speedup |
+| --- | ---: | ---: | ---: | ---: |
+| Soft VJP | 8/8 | 7/8 | 8/8 | 2.07× |
+| Narrow Soft VJP | 8/8 | 6/8 | 7/8 | 2.06× |
 
-| Choice | Default | Meaning |
-|---|---|---|
-| `credit_order` | `"second"` | Original first-order finite credit, or a diagonal local model with selected joint-bit cooperation |
-| `randomized` | `True` | Compatibility option for the complete engine and verified lookup caches in the sampled estimator |
-| `backward_mode` | `"exact"` | All credit contributions, or an explicit residual-row/channel estimator |
+The small code model's paired validation intervals include zero. Narrow Soft wins on retrieval classification at validation. The joint kernel uses quadratic time and linear scratch space in sequence length at fixed width. On random QKV it beat the previous Subset kernel in 28/28 cases and Witness in 8/28. The measurements cover these CPU implementations only. See [tables, counterexamples and numerical sensitivity](docs/subset.md) and [raw data](research/results/).
 
-Both credit orders use the same exact interval sweep. Explicit approximation samples residual rows or numerical channels. Joint-corner evaluation replays the causal forward on the two edited words.
-
-**Migration:** remove the old Python `credit_engine` and `repair_samples` keyword arguments. Select the credit rule with `credit_order`; request statistical sampling through `backward_mode="approximate"` and `approximation_rows` / `approximation_channels`. In the C options struct, `repair_budget` is reserved and must be zero.
-
-**Complete evaluation includes every term, but does not prescribe the old floating-point reduction order.** String comparisons, causality, and longest/latest ties are exact. Binary64 grouping and FFT introduce rounding. Switching the verified cache on and off within this engine leaves numerical outputs bitwise identical; explicitly approximate mode adds sampling error. The [numerical contract](docs/algorithm-reference.md) distinguishes these cases.
-
-## Backward speed and memory
-
-Across 96 independent Gaussian backward cases, the geometric mean speedup was **2.91× over merged main** and **0.82× against the former PR #12**. Across 24 full PyTorch mixer updates it was **2.01× over main** and **0.85× against #12**. The [paired report](docs/causal-interval-results.md) covers both references. It includes independent QKV, skewed bits, repeated inputs and complete CPU PyTorch optimizer steps. The raw samples include memory estimates and numerical differences for every native comparison.
-
-## Documentation
-
-| Document | Contents |
-|---|---|
-| [Algorithm](ALGORITHM.md) / [中文](ALGORITHM.zh-CN.md) | Finite-credit derivation and the earlier subquadratic construction |
-| [Reference map](docs/algorithm-reference.md) / [中文](docs/algorithm-reference.zh-CN.md) | Invariants, boundaries, source files, tests, and proof references |
-| [Native training](docs/native-training.md) / [中文](docs/native-training.zh-CN.md) | First order, diagonal trust, joint bits, and ordinary autograd integration |
-| [Exact randomization](docs/exact-randomized.md) / [中文](docs/exact-randomized.zh-CN.md) | Full-key cache, collision handling, adaptive probing, and reproducibility |
-| [Approximate backward](docs/randomized-backward.md) / [中文](docs/randomized-backward.zh-CN.md) | Complete residual rows, zero certificates, fixed-size channel sampling, and error |
-| [Earlier structural-engine results](docs/subquadratic-results.md) / [中文](docs/subquadratic-results.zh-CN.md) | Timings, memory, approximation error, and measured historical comparisons |
-| [Forward](docs/forward.md) / [中文](docs/forward.zh-CN.md) | Suffix-automaton reference and causal routing background |
-| [C API](docs/native-api.md) · [Tests](tests/README.md) · [Benchmarks](benchmarks/README.md) | Interfaces and reproduction |
-
-## Training and numerical scope
-
-The default second-order option is a chosen local diagonal model, not the true Hessian of an arbitrary downstream network. Selected joint-bit corners are evaluated inside the component; the outer model and loss still run once. V and embedding gradients retain their complete baseline-route evaluation. Details and the joint budget are in the [training guide](docs/native-training.md).
-
-The trust coefficients and joint proposer depend on the incoming gradient. Combine loss terms before a single backward when you want their combined rule; separate backwards need not produce the same update. Hard-credit double autograd is unsupported. These are properties of the training surrogate, separate from the speed of its credit engine.
-
-This is a CPU implementation. CUDA tensors require transfers, and the reported environment is Linux/GCC. No fast-math, unsafe aliasing, or probabilistic route equality is needed.
-
-## Install and verify
+## Verify and explore
 
 ```bash
-python -m pip install -r requirements.txt
 python tests/run.py --exhaustive
+python research/report_reach.py
 ```
 
-The C++17 core compiles on first use from a source-hashed cache with `-ffp-contract=off`. A framework-free example uses the same native implementation:
+The exhaustive C++ oracles use a GCC/Clang-compatible compiler. The report checks the archived results without retraining. Repeating the historical comparisons requires a full Git clone.
 
-```bash
-c++ -O3 -std=c++17 -ffp-contract=off examples/native_training.cpp \
-    conv_rosa_transformer/csrc/unified_core.cpp -o /tmp/rosa-native
-/tmp/rosa-native
-```
-
-Packed symbols support `1 ≤ D ≤ 64`; empty streams are supported. The detailed shape and allocation limits are specified by [training.h](conv_rosa_transformer/csrc/training.h) and the [C API guide](docs/native-api.md).
+- [Test coverage](tests/README.md) and [benchmark commands](benchmarks/README.md)
+- [Python and native source map](conv_rosa_transformer/README.md), [C API](docs/native-api.md) and [standalone C++ example](examples/native_training.cpp)
+- [Exact interval algorithm](docs/causal-interval-credit.md), [measurements](docs/causal-interval-results.md) and [earlier subquadratic construction](ALGORITHM.md)
+- [Research history and pinned comparisons](research/README.md)
 
 ## Attribution and license
 

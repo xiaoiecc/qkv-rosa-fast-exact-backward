@@ -15,8 +15,10 @@ import torch.nn as nn
 from torch.autograd.function import once_differentiable
 
 if __package__:
+    from .perturbation import complete_backward_numpy, _rank_credit, witness_credit_numpy, shift_credit_numpy
     from .native_training import make_options, make_approximation_options, _training_forward_owned, training_backward_numpy
 else:
+    from perturbation import complete_backward_numpy, _rank_credit, witness_credit_numpy, shift_credit_numpy
     from native_training import make_options, make_approximation_options, _training_forward_owned, training_backward_numpy
 
 
@@ -53,8 +55,19 @@ class _HardQKVRosaFn(torch.autograd.Function):
             config["joint_pairs"]>0 or config["backward_mode"]=="approximate") else (0,0)
         native_config=dict(config)
         backward_mode=native_config.pop("backward_mode")
-        approximation_rows=native_config.pop("approximation_rows")
-        approximation_channels=native_config.pop("approximation_channels")
+        approximation_rows=native_config.pop("approximation_rows",32)
+        approximation_channels=native_config.pop("approximation_channels",0)
+        ctx.margin=native_config["credit_to_logit"]=="margin"
+        if ctx.margin:
+            native_config["credit_to_logit"]="identity"
+        ctx.rank=native_config.pop("rank",False)
+        ctx.shift=native_config.pop("shift",False)
+        ctx.witness=native_config.pop("witness",False)
+        ctx.complete=native_config.pop("complete",False)
+        ctx.moment=native_config.pop("moment_weight",0.)
+        if ctx.complete:
+            ctx.trust=native_config["trust_diagonal"]
+            native_config["trust_diagonal"]=0.
         options=make_options(**native_config,proposal_seed=seeds[0],repair_seed=seeds[1])
         arrays=[_native_layout(z,b,t,groups,d,snapshot=True) for z in (q,k,v)]
         e0,e1=[z.detach().reshape(groups,d).to(device="cpu", dtype=torch.float64,
@@ -76,7 +89,25 @@ class _HardQKVRosaFn(torch.autograd.Function):
         if not np.isfinite(gy).all():
             # Let a normal GradScaler detect overflow and skip the update.
             return tuple(torch.full_like(z,float("nan")) for z in (q,k,v,emb0,emb1))+(None,)*3
-        gq,gk,gv,ge0,ge1,stats=training_backward_numpy(ctx.cache,gy)
+        if ctx.shift:
+            grads=shift_credit_numpy(ctx.cache,gy)
+        elif ctx.witness:
+            grads=witness_credit_numpy(ctx.cache,gy)
+        elif ctx.rank:
+            grads=_rank_credit(ctx.cache,gy)
+        elif ctx.complete:
+            grads=complete_backward_numpy(ctx.cache,gy,trust_diagonal=ctx.trust,moment_weight=ctx.moment)
+        else:
+            grads=training_backward_numpy(ctx.cache,gy)
+        gq,gk,gv,ge0,ge1,stats=grads
+        if ctx.margin:
+            # Unit peak slope at tau=1, with more emphasis
+            # on logits close to a change of sign. The two bit values have
+            # already been oriented by the identity mapper.
+            tau=ctx.cache.options.tau
+            for dz,z in zip((gq,gk,gv),(ctx.cache.q_logits,ctx.cache.k_logits,ctx.cache.v_logits)):
+                with np.errstate(over="ignore"):
+                    dz *= (1./tau)/np.square(1.+4.*np.abs(z)/tau)
         ctx.work["backward"]=stats
         gradients=[_tensor_layout(a,b,t,groups,d,dtype=z.dtype,device=z.device)
                    for a,z in zip((gq,gk,gv),(q,k,v))]
@@ -94,8 +125,14 @@ class NBitQKVRosa(nn.Module):
     trust model, not an automatically recovered loss Hessian. The interface
     remains one model forward and one loss.backward(), with no special optimizer.
 
-    One structural engine handles every packed alphabet. Its fixed-width
-    bound is soft-O(T**(5/3)) time and soft-O(T**(4/3)) space. Complete credit
+    ``credit_order="full_second"`` evaluates every mixed bit effect and
+    averages the conditional changes using local partner weights. It uses
+    no pair sampling. The optional ``credit_to_logit="margin"`` chain is
+    available to every order. A positive moment_weight adds dense joint
+    credit from the one-symbol model described in docs/complete-pairs.md.
+
+    The original first and selected orders use the interval engine. Its fixed-width
+    bound is soft-O(T**2) worst-case time with a fixed joint budget. Complete credit
     uses exact routes with FFT/reassociated numerical sums where profitable;
     it is not a bitwise reproduction of an older accumulation order.
 
@@ -125,7 +162,7 @@ class NBitQKVRosa(nn.Module):
                  joint_pairs:int|None=None,joint_rows:int=32,
                  trust_diagonal:float|None=None,joint_row_selection:str="active",
                  stochastic_values:bool=False,
-                 training_rule:str="hard_credit"):
+                 training_rule:str="hard_credit",moment_weight:float=0.):
         super().__init__()
         channels,n_bits=operator.index(channels),operator.index(n_bits)
         if channels<=0 or not 1<=n_bits<=64 or channels%n_bits:
@@ -134,8 +171,23 @@ class NBitQKVRosa(nn.Module):
             raise TypeError("stochastic_values must be bool")
         if stochastic_values or training_rule!="hard_credit":
             raise ValueError("experimental stochastic V/output mixtures are not production training rules")
-        options=make_options(credit_order=credit_order,randomized=randomized,tau=tau,
-            credit_to_logit=credit_to_logit,joint_pairs=joint_pairs,joint_rows=joint_rows,
+        self.moment_weight=float(moment_weight)
+        if not math.isfinite(self.moment_weight) or self.moment_weight<0.:
+            raise ValueError("moment_weight must be finite and nonnegative")
+        if self.moment_weight and credit_order!="full_second":
+            raise ValueError("the route moment requires full_second")
+        if credit_order=="full_second" and backward_mode!="exact":
+            raise ValueError("full_second requires complete evaluation")
+        if credit_order=="full_second":
+            if joint_pairs not in (None,0):
+                raise ValueError("full_second has no pair sampling budget")
+            joint_pairs=0
+            if trust_diagonal is None:
+                trust_diagonal=0.
+        options=make_options(credit_order="second" if credit_order=="full_second" else credit_order,
+            randomized=randomized,tau=tau,
+            credit_to_logit="identity" if credit_to_logit=="margin" else credit_to_logit,
+            joint_pairs=joint_pairs,joint_rows=joint_rows,
             trust_diagonal=trust_diagonal,joint_row_selection=joint_row_selection)
         make_approximation_options(backward_mode=backward_mode,approximation_rows=approximation_rows,
             approximation_channels=approximation_channels)
@@ -157,7 +209,9 @@ class NBitQKVRosa(nn.Module):
         self.emb1=nn.Parameter(torch.full((1,1,channels),float(init_emb1)))
 
     def _hard_rosa_from_qkv(self,q,k,v):
-        config=dict(credit_order=self.credit_order if self.training else "first",
+        complete=self.training and self.credit_order=="full_second"
+        config=dict(complete=complete,moment_weight=self.moment_weight,
+            credit_order=self.credit_order if self.training and not complete else "first",
             randomized=self.randomized,tau=self.tau,credit_to_logit=self.credit_to_logit,
             joint_pairs=self.joint_pairs if self.training else 0,joint_rows=self.joint_rows,
             trust_diagonal=self.trust_diagonal if self.training else 0.,

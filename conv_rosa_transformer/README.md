@@ -1,12 +1,18 @@
-# Conv∥ROSA with one native credit engine
+# Python layers and native source map
 
-[English algorithm](../ALGORITHM.md) · [中文推导](../ALGORITHM.zh-CN.md) · [Training guide](../docs/native-training.md) / [中文](../docs/native-training.zh-CN.md)
+[Install](../README.md) · [中文](../README.zh-CN.md) · [C API](../docs/native-api.md)
 
-`NBitQKVRosa` uses one batched C++17 forward and one batched C++17 backward. The backward is the shared subquadratic construction for every input. Its options select the credit rule, exact query caching, and explicit numerical estimation—not a different backend.
+## Joint updates
+
+Use [SubsetQKVRosa and SubsetStep](subset.py) together as in the [runnable example](../examples/quickstart.py). The [derivation](../docs/subset.md) covers the conditional candidate readout, the role of positive row scaling and the spherical update. This layer expects nonempty CPU float32 or float64 input.
+
+## Ordinary PyTorch optimizer
+
+`NBitQKVRosa` uses the [causal interval reducer](../docs/causal-interval-credit.md) for first-order and selected-pair credits. Its [training guide](../docs/native-training.md) and [中文说明](../docs/native-training.zh-CN.md) explain the finite credits and logit mapping.
 
 ```python
 import torch
-from conv_rosa_transformer.rosa_layer import NBitQKVRosa
+from qkv_rosa import NBitQKVRosa
 
 layer = NBitQKVRosa(
     channels=128, n_bits=8,
@@ -29,6 +35,7 @@ Inputs have shape `[B,T,C]`, with positive `C`, `C % n_bits == 0`, and `1 <= n_b
 |---|---|
 | `credit_order="first"` | Original linear single-bit output-change credit |
 | `credit_order="second"` | Default diagonal local trust model plus a bounded number of joint-bit blocks |
+| `credit_order="full_second"` | [All mixed bit effects](../docs/complete-pairs.md) with local partner weights. Requires exact mode. |
 | `randomized=True` | Default bounded cache with full-query-key verification; same numerical answers as disabling it |
 | `backward_mode="approximate"` | Explicit residual-row or centered numerical-channel estimation |
 | `approximation_rows=32` | Residual-row work budget when the channel budget is zero |
@@ -43,19 +50,22 @@ The default local metric and proposals depend on the incoming gradient. Separate
 Install from the repository root and run the independent checks:
 
 ```bash
-python -m pip install -r requirements.txt
+python -m pip install .
 python tests/run.py
 python tests/run.py --exhaustive
 ```
 
 The first call compiles a source-hashed C++17 library through `c++` or `CXX`, without PyTorch C++ headers or a CUDA toolkit. The NumPy binding does not require importing PyTorch. The [standalone example](../examples/native_training.cpp) uses the same [C ABI](csrc/training.h) without a framework. See [native-api.md](../docs/native-api.md) for arrays, options, ownership, and diagnostics.
 
-Current complete-backward times, memory, and approximation errors are in [the measured results](../docs/subquadratic-results.md) / [中文](../docs/subquadratic-results.zh-CN.md); reproduction is documented in [benchmarks/README.md](../benchmarks/README.md). Historical JSONs and example artifacts are evidence of their recorded builds, not a current runtime or training-quality guarantee.
+See [joint training results](../docs/subset.md), [interval results](../docs/causal-interval-results.md) and [reproduction commands](../benchmarks/README.md). The NumPy-only entry point is `conv_rosa_transformer.rosa_core`.
 
 ## Source map
 
 | File | Role |
 |---|---|
+| [subset.py](subset.py) | Joint perturbation layer, spherical projection update and optimizer state |
+| [csrc/subset.h](csrc/subset.h) | Forward and reverse sweeps of the conditional suffix readout |
+| [csrc/subquadratic/interval_credit.h](csrc/subquadratic/interval_credit.h) | Causal intervals for single edits |
 | [rosa_layer.py](rosa_layer.py) | Ordinary PyTorch layer, custom autograd adapter, dense projections |
 | [native_training.py](native_training.py) | Validated batched NumPy binding and owned forward cache |
 | [rosa_core.py](rosa_core.py) | Source-hashed build, packed-word helpers, thin current-engine credit calls |
@@ -72,4 +82,4 @@ Current complete-backward times, memory, and approximation errors are in [the me
 | [rosa_reference.py](rosa_reference.py) | Independent literal definitions used by tests |
 | [rosa_transformer.py](rosa_transformer.py) | Model blocks combining ROSA with causal convolution and feed-forward layers |
 
-The derivation belongs in [ALGORITHM.md](../ALGORITHM.md) and [ALGORITHM.zh-CN.md](../ALGORITHM.zh-CN.md). The [reference map](../docs/algorithm-reference.md) connects invariants to proofs and tests; the [test guide](../tests/README.md) distinguishes route equality, exact integer checks, floating tolerances, and training integration.
+See the [interval proof](../docs/causal-interval-credit.md) and the [test guide](../tests/README.md) for route equality, finite changes, floating tolerances and training integration. The [historical reference](../docs/algorithm-reference.md) documents the earlier structural primitives.

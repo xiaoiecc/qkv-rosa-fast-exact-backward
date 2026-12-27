@@ -1,6 +1,8 @@
 # 一次前向、一次反向：把 ROSA 当普通组件使用
 
-[English](native-training.md) · [算法推导](../ALGORITHM.zh-CN.md) · [C API](native-api.md) · [当前实测](subquadratic-results.zh-CN.md)
+[English](native-training.md) · [算法推导](causal-interval-credit.md) · [C API](native-api.md) · [当前实测](causal-interval-results.md)
+
+本页介绍 `NBitQKVRosa` 的单翻及选定成对贡献。另见[完整成对贡献](complete-pairs.md)和[使用 SubsetStep 的联合训练](subset.md)。
 
 层里只有一个 C++17 信用引擎。C++ 负责打包、硬路由、有限信用、局部信任模型、选中的联合角点和 logit 梯度；PyTorch 负责稠密投影、设备与布局转换，以及接入正常 autograd 图。整个 batch 一次原生前向调用、一次原生反向调用。
 
@@ -49,7 +51,7 @@ optimizer.step()
 
 当前硬 bit 为 $x$ 时，bit-1 减 bit-0 的定向信用是 $(1-2x)C$。默认 `credit_to_logit="bernoulli"` 再乘 $p(1-p)/\tau$，其中 $p=\sigma(z/\tau)$；`"identity"` 直接保留定向信用。Q/K/V 都遵守同一映射约定。
 
-V 不改变匹配路由，它的信用和空嵌入、载荷尺度的普通梯度，都沿原路由做 $O(TD)$ 的累加。Q/K 使用[主教程](../ALGORITHM.zh-CN.md)中的共享删除与修复构造。
+V 不改变匹配路由，它的信用和空嵌入、载荷尺度的普通梯度，都沿原路由做 $O(TD)$ 的累加。Q/K 使用[主教程](causal-interval-credit.md)中的共享删除与修复构造。
 
 ## 为什么二阶选项必须先指定一个模型
 
@@ -84,7 +86,7 @@ F=\alpha_iC_i+\alpha_jC_j+\alpha_i\alpha_j\kappa,
 
 精确缓存比较完整查询键，冲突触发重算。输入、局部规则和其余种子固定时，开关缓存的本引擎梯度逐 bit 一致，但未必每种输入都更快。提案随机性独立，关闭缓存不会关闭二阶提案。
 
-完整模式包含所有数学信用项，但 binary64 分组与 FFT 可以和历史直接累加产生不同舍入；近似模式还多了采样误差。代数完整或条件无偏，都不意味着旧 float32 训练轨迹逐 bit 一致。见[数值约定](algorithm-reference.zh-CN.md)与[实测](subquadratic-results.zh-CN.md)。
+完整模式包含所有数学信用项，但 binary64 分组与 FFT 可以和历史直接累加产生不同舍入；近似模式还多了采样误差。代数完整或条件无偏，都不意味着旧 float32 训练轨迹逐 bit 一致。见[数值约定](algorithm-reference.zh-CN.md)与[实测](causal-interval-results.md)。
 
 信任系数与活跃行提案依赖 $g$，因此两个损失分别 backward 再累加，不必等于先相加再一次 backward。需要组合规则时，先合并损失。固定损失的正比例缩放受支持；硬信用的 double autograd 明确不支持。
 

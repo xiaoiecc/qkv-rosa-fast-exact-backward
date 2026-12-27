@@ -1,4 +1,6 @@
-# Current C++ engine: measurements and limits
+# Earlier subquadratic engine measurements and limits
+
+> Historical snapshot. See [joint training](subset.md) and [causal intervals](causal-interval-credit.md) for the current implementation.
 
 [中文](subquadratic-results.zh-CN.md) · [Algorithm](../ALGORITHM.md) · [Reproduce](../benchmarks/README.md)
 
