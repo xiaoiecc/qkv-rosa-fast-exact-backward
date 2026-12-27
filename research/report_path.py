@@ -4,7 +4,6 @@ import math
 from pathlib import Path
 from statistics import mean, median, geometric_mean
 
-from benchmark_shift import TASKS, SEEDS, REPLICATION
 
 ROOT = Path(__file__).with_name('results')
 
@@ -32,23 +31,37 @@ def grid(name, tasks, seeds, methods):
     return data
 
 
+def median_interval(values):
+    """Tightest symmetric order-statistic interval with at least 95% coverage."""
+    ordered = sorted(values)
+    n = len(ordered)
+    lo, hi = -math.inf, math.inf
+    tail = 0
+    for k in range(n//2):
+        # Index k is rank k+1. Missing the median below this endpoint
+        # means the count below the median is <= k, including k itself.
+        tail += math.comb(n, k)
+        if 40*tail > 2**n:
+            break
+        lo, hi = ordered[k], ordered[-1-k]
+    return lo, hi
+
+
 def compare(data, task, seeds, methods, metric):
     values = [[data[task, s, m][metric] for s in seeds] for m in methods]
     averages = [mean(y) for y in values]
     wins = [sum(a < b for a, b in zip(values[0], y)) for y in values[1:]]
     print(task, metric, *[f'{x:.7g}' for x in averages], 'wins', *wins)
     if task == 'code' and metric == 'validation':
-        # Central order-statistic interval for the median paired difference.
-        n = len(seeds)
-        k = max(i for i in range(n//2) if 2*sum(math.comb(n, j) for j in range(i)) <= .05*2**n)
         for method, y in zip(methods[1:], values[1:]):
-            d = sorted(a-b for a, b in zip(values[0], y))
+            d = [a-b for a, b in zip(values[0], y)]
             print('  vs', method, 'mean, median, interval',
-                  *[round(v, 6) for v in (mean(d), median(d), d[k], d[-1-k])])
+                  *[round(v, 6) for v in (mean(d), median(d), *median_interval(d))])
     return [int(averages[0] < b) for b in averages[1:]], wins
 
 
 def toys():
+    from benchmark_shift import TASKS, SEEDS, REPLICATION
     seeds = (*SEEDS, *REPLICATION)
     old = ['shift', 'witness', 'rank', 'soft', 'soft_margin']
     data = grid('shift-loss', TASKS, SEEDS, old)
@@ -104,6 +117,7 @@ def language():
 
 
 def probe():
+    from benchmark_shift import TASKS
     checks = read('path-check')
     assert [r['seed'] for r in checks] == [*range(19301, 19309), *range(19321, 19337)]
     print('initial gauge changes, bits and maximum logit gap',
