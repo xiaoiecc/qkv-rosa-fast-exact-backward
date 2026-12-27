@@ -44,21 +44,29 @@ other.step()
 qkv.step()
 ~~~
 
-The hard forward stays unchanged. Each aligned word retains a uniformly
-sized nonempty random subset of comparisons. Marginalizing the whole
-suffix gives a conditional readout for the backward. A second-moment
-calculation maps these votes to unit affine rows, including any bias.
-The QKV step needs no proposal, sign slope or learning rate. This is a
-surrogate for the hard winner. The default exact finite differences
-remain available separately.
+The forward pass uses the hard winner. The backward pass integrates
+nonempty subsets over every aligned word and suffix length. Independent
+isotropic probes on the two sides of each affine margin give the same
+weight to its input and parameter votes. This removes both sorts. The
+QKV update has no proposal, tunable sign slope or projection learning rate.
+The conditional readout is a surrogate for the hard winner. The default
+exact finite differences remain available separately.
 
-Construct the optimizers after tying modules, use a single combined
+Construct the two optimizers after tying modules, use one combined
 backward per step and save both optimizer states. The research layer
-supports CPU float32 and float64. In eight new paired seeds with unit
-initial projection rows, mean full-run and tail training losses were lower
-than both Soft references on all eight tasks. Validation means were lower
-on seven against standard Soft and eight against narrow Soft. Long random
-streams remain expensive at quadratic time and linear scratch space.
+supports CPU float32 and float64. Across 16 new seeds per task, mean
+full-run training loss was lower on 8/8 tasks against both Soft references
+with both native and unit-row initialization. Against unit-row Soft and
+narrow Soft respectively, tail averages were lower on 7/8 and 6/8 tasks
+and validation averages on 8/8 and 7/8. The small code model's paired
+validation intervals include zero. A retrieval classification failure
+and the remaining float32 sensitivity are documented in the study.
+
+In single-thread CPU timing, geometric mean wall-clock speedups per
+training step were 2.07× and 2.06× over the unit-row PyTorch Soft
+references and 1.12× over the previous Subset layer. The native credit
+kernel still takes quadratic time in sequence length and linear scratch
+space. See the [paired records](docs/subset.md) for scope and limitations.
 
 ## Real loss along a shared QKV update
 

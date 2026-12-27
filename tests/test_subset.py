@@ -9,7 +9,7 @@ import numpy as np
 import torch
 
 from conv_rosa_transformer.native_training import training_forward_numpy
-from conv_rosa_transformer.subset import SubsetQKVRosa, SubsetStep, _scores, _move
+from conv_rosa_transformer.subset import SubsetQKVRosa, SubsetStep, _scores, _move, _reach
 from conv_rosa_transformer.rosa_layer import NBitQKVRosa
 
 
@@ -71,7 +71,8 @@ class SubsetTests(unittest.TestCase):
     def test_width_and_replay_boundaries(self):
         # Scalar oracle, explicitly sum products and their single-site changes.
         rng = np.random.default_rng(921)
-        for n, b in ((1, 1), (8, 8), (9, 3), (10, 17), (18, 64), (26, 2)):
+        for n, b in ((1, 1), (8, 8), (9, 3), (10, 17), (18, 64), (26, 2),
+                     (32, 4), (33, 1), (34, 8), (64, 3), (65, 64), (66, 17)):
             signs = rng.choice([-1., 1.], (3, n, b))
             signs[0, 1:] = signs[1, :-1]
             signs[0, -1, -1] *= -1
@@ -146,6 +147,56 @@ class SubsetTests(unittest.TestCase):
             for name in ('emb0', 'emb1'):
                 torch.testing.assert_close(getattr(layer, name).grad, getattr(other, name).grad)
             self.assertTrue(torch.isfinite(x.grad).all())
+
+    def test_joint_reach(self):
+        # Independently integrate the two Gaussian tail probabilities over
+        # exponential clocks. Use time = u**2, u = 8*t**2 with t in [0,1].
+        nodes, weights = np.polynomial.legendre.leggauss(128)
+        t = (nodes+1)/2
+        u = 8*t**2
+        for d in (2, 9, 33):
+            x = torch.eye(d, dtype=torch.float64)[:1]
+            a = x.new_zeros((5, d))
+            a[:, 0] = x.new_tensor([0., .07, -.25, .5, 1.])
+            a[:, 1] = (1-a[:, 0].square()).sqrt()
+            p = _reach(x, a)
+            for j, c in enumerate(a[:, 0].tolist()):
+                tails = [math.erfc(abs(c)*math.sqrt(d/2)/v) for v in u]
+                integral = np.dot(weights, 16*t*u*np.exp(-u*u)*tails)
+                self.assertAlmostEqual(float(p[0, j]), integral**2, places=11)
+            # No other event can steal or dilute the mass of a tie.
+            others = a[2:].repeat(25, 1)
+            for change in (-1.e-10, 0., 1.e-10):
+                others[0, 0] = -.25+change
+                more = _reach(x, torch.cat((a, others)))
+                torch.testing.assert_close(more[:, :len(a)], p, rtol=1e-14, atol=0)
+                self.assertLessEqual(abs(float(more[0, 5]-p[0, 2])),
+                                     math.sqrt(8*d)*abs(change)+1.e-15)
+
+    def test_shared_votes(self):
+        # Give the hard layer a synthetic credit field. Independently
+        # calculate the affine-row votes and the input adjoint, including bias.
+        torch.manual_seed(43)
+        layer = batch(2, dtype=torch.float64)
+        x = torch.randn(1, 7, 4, dtype=torch.float64, requires_grad=True)
+        roles = (layer.q_proj, layer.k_proj, layer.v_proj)
+        raw = torch.randn(1, 2, 3, 7, 2, dtype=x.dtype)
+        zero = np.zeros((2, 2))
+        with patch('conv_rosa_transformer.subset._scores', return_value=(raw.numpy(), zero, zero)):
+            layer(x).sum().backward()
+        with torch.no_grad():
+            h = torch.nn.functional.normalize(torch.cat((x[0], x.new_ones((7, 1))), 1))
+            expected = torch.zeros_like(h)
+            for j, proj in enumerate(roles):
+                u = torch.nn.functional.normalize(torch.cat((proj.weight, proj.bias[:, None]), 1))
+                r = torch.abs(h @ u.T)
+                p = torch.exp(-math.sqrt(2*h.size(1))*r).square()
+                votes = raw[0, :, j].transpose(0, 1).reshape(7, 4)*p
+                rows = votes.T @ h
+                torch.testing.assert_close(proj.weight.grad, rows[:, :-1])
+                torch.testing.assert_close(proj.bias.grad, rows[:, -1])
+                expected += votes @ u
+            torch.testing.assert_close(x.grad[0], expected[:, :-1])
 
     def test_displacement_law(self):
         # Two times, one auxiliary word draw, and an isotropic noise draw.

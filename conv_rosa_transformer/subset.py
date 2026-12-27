@@ -14,7 +14,6 @@ import torch
 from torch import nn
 from torch.autograd.function import once_differentiable
 
-from .exposure import _exposures
 from .native_training import _training_forward_owned
 from .rosa_core import _library
 
@@ -44,6 +43,11 @@ def _scores(cache, grad):
     if code:
         raise RuntimeError(f"subset contraction failed with status {code}")
     return out, ge0, ge1
+
+
+def _reach(x, a):
+    """Both isotropic probes reach the margin (unit rows, zero stays zero)."""
+    return (x @ a.T).abs_().mul_(-math.sqrt(8*x.size(1))).exp_()
 
 
 def _conflict(votes, rows, bits):
@@ -90,12 +94,12 @@ class _Read(torch.autograd.Function):
         credit = torch.from_numpy(out).permute(0, 3, 2, 1, 4).reshape(-1, 3*channels)
 
         x, a = _unit(h.double()), _unit(w.double())
-        radius = (x @ a.T).abs()
+        # Integrate a joint mask. Every reachable site can contribute, so
+        # the same signed mass flows to its input and its projection.
+        votes = credit * _reach(x, a)
         dx = None
         if ctx.needs_input_grad[0]:
-            dx = ((_exposures(radius)*credit) @ a)[:, :channels].reshape_as(grad).to(grad)
-        exposure = _exposures(radius.reshape(1, -1)).reshape_as(radius)
-        votes = credit*(exposure*radius.numel())
+            dx = (votes @ a)[:, :channels].reshape_as(grad).to(grad)
         rows = votes.T @ x
         if ctx.record is not None:
             ctx.record["count"] = ctx.record.get("count", 0)+1
