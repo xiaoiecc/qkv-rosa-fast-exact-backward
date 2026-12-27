@@ -77,4 +77,4 @@ SAM 构造和单条查询轨迹各做 O(T) 次转移字典操作。有序溢出�
 
 保留的[前向基准](../benchmarks/forward.py)可以通过 `--baseline-dir` 显式指定外部检出，与当前前向对照。公开接口口径包含输入检查和路由数组转 Python 列表，原生口径包含构建与匹配；两者都不含载荷聚合、投影、损失或优化器。新测量请按[当前基准说明](../benchmarks/README.md)记录范围。
 
-当前反向和训练实测见 [subquadratic-results.zh-CN.md](subquadratic-results.zh-CN.md)。[主教程](../ALGORITHM.zh-CN.md)解释如何在同一个最长、最晚、因果路由定义下，让全部 bit 修改共享反向工作。
+当前反向和训练实测见 [causal-interval-results.md](causal-interval-results.md)。[主教程](causal-interval-credit.md)解释如何在同一个最长、最晚、因果路由定义下，让全部 bit 修改共享反向工作。

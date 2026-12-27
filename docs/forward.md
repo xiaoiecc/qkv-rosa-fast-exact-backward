@@ -86,4 +86,4 @@ The [forward.json receipt](../benchmarks/results/forward.json) records a 2026-10
 
 The retained [forward benchmark](../benchmarks/forward.py) can compare the current forward with an explicitly supplied external checkout through `--baseline-dir`. Its public scope includes input validation and conversion of route arrays to Python lists; native scope includes construction and matching. Neither includes payload aggregation, projections, loss, or optimization. Follow [the current benchmark guide](../benchmarks/README.md) when reporting a fresh run.
 
-Current backward and training measurements are in [subquadratic-results.md](subquadratic-results.md). The [main algorithm guide](../ALGORITHM.md) explains how the backward shares work across all bit edits; it uses the same longest/latest causal routing definition.
+Current backward and training measurements are in [causal-interval-results.md](causal-interval-results.md). The [main algorithm guide](causal-interval-credit.md) explains how the backward shares work across all bit edits; it uses the same longest/latest causal routing definition.

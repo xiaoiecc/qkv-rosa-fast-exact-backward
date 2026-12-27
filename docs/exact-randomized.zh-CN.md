@@ -1,6 +1,6 @@
 # 精确随机化：缓存重复工作，答案保持不变
 
-[English](exact-randomized.md) · [算法推导](../ALGORITHM.zh-CN.md) · [近似反向](randomized-backward.zh-CN.md) · [实测](subquadratic-results.zh-CN.md)
+[English](exact-randomized.md) · [算法推导](causal-interval-credit.md) · [近似反向](randomized-backward.zh-CN.md) · [实测](causal-interval-results.md)
 
 `randomized=True` 在同一套后缀索引算法中启用有界缓存。它不采样 bit 修改、匹配候选、输出行或数值通道；命中必须比较完整查询键，未命中就执行原来的精确查询。固定输入、信用规则和其余随机种子，开关这一选项的完整反向输出逐 bit 相同。
 
@@ -63,4 +63,4 @@ R(t,h,c)=\max\{r<c:F_t(r)\ge h\},
 
 `backward_mode="approximate"` 才是允许统计估计的另一个选项。它在相关路由最大值确定以后，采样完整残差行，或显式选择的数值通道。单独设置 `randomized=True` 不启用这些估计器。
 
-[删除独立测试](../tests/cpp/subquadratic_delete.cpp)一边对照朴素路由，一边逐字节比较缓存开关；[原生集成测试](../tests/test_subquadratic_engine.py)覆盖完整训练入口。速度和数值误差见[当前实测](subquadratic-results.zh-CN.md)，不能从「随机化」三个字直接推出加速保证。
+[删除独立测试](../tests/cpp/subquadratic_delete.cpp)一边对照朴素路由，一边逐字节比较缓存开关；[原生集成测试](../tests/test_subquadratic_engine.py)覆盖完整训练入口。速度和数值误差见[当前实测](causal-interval-results.md)，不能从「随机化」三个字直接推出加速保证。

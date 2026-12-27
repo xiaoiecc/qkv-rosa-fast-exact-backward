@@ -1,11 +1,19 @@
-# Measuring the current C++ engine
+# Benchmark guide
 
-[Results](../docs/subquadratic-results.md) · [中文结果](../docs/subquadratic-results.zh-CN.md)
+## Training with joint perturbations
 
-The repository contains one production backward engine. Its runtime choices
-are first/second credit, verified-cache on/off, and explicit statistical
-approximation. The optional paired comparison loads a separate, user-supplied
-frozen checkout; no previous engine is shipped with this repository.
+For full-step timing, random QKV kernels and all paired training outcomes,
+see the [reproduction procedure](../docs/subset.md#7-复现) and [raw record index](../research/README.md).
+Run `python research/report_reach.py` after installing the package to recompute the tables from the saved runs.
+
+## Exact bit flips
+
+The [causal interval study](../docs/causal-interval-results.md#reproduction)
+uses [random_qkv.py](random_qkv.py) and [compare_layer_step.py](compare_layer_step.py).
+The measured commits and frozen comparison revisions are identified in the study.
+The earlier [subquadratic results](../docs/subquadratic-results.md) and
+[中文版](../docs/subquadratic-results.zh-CN.md) describe historical builds.
+The runners below measure the checkout you run them in.
 
 ## Complete backward timing
 
@@ -22,7 +30,7 @@ compilation, dense projections, the model forward, loss and optimizer.
 alphabets, so small or unfavorable cases stay visible. `--quick` checks setup
 on small inputs. `--historical-baseline` can read an
 explicitly labeled previous JSON timing receipt; it does not load its code.
-The final [current receipt](results/optimized_engine.json) contains all raw
+The archived [timing receipt](results/optimized_engine.json) contains all raw
 samples, input digests, source hashes, counters and numerical comparisons.
 
 The cases include random symbols, repeated symbols, periodic strings, a long

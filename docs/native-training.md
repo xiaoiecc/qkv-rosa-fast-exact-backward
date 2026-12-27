@@ -1,6 +1,8 @@
 # One forward, one backward: use ROSA as an ordinary component
 
-[中文](native-training.zh-CN.md) · [Algorithm](../ALGORITHM.md) · [C API](native-api.md) · [Current results](subquadratic-results.md)
+[中文](native-training.zh-CN.md) · [Algorithm](causal-interval-credit.md) · [C API](native-api.md) · [Current results](causal-interval-results.md)
+
+This guide covers single flips and selected pairs in `NBitQKVRosa`. See also [complete pairs](complete-pairs.md) and [joint training with SubsetStep](subset.md).
 
 The layer has one C++17 credit engine. C++ owns packing, hard routing, finite credits, the local trust model, selected joint corners, and logit gradients. PyTorch owns dense projections, layout/device conversion, and attachment to the usual autograd graph. A batch uses one native forward call and one native backward call.
 
@@ -49,7 +51,7 @@ For one bit flip with full hard output change $\delta$, the target is $C^{(1)}=g
 
 If the current hard bit is $x$, its oriented bit-1-minus-bit-0 credit is $(1-2x)C$. The default `credit_to_logit="bernoulli"` multiplies this by $p(1-p)/\tau$, with $p=\sigma(z/\tau)$. `credit_to_logit="identity"` keeps the oriented credit directly. The same mapping is applied to all Q/K/V bits.
 
-V cannot change matching routes. Its credits and the ordinary gradients of the empty embedding and signed-payload scale are accumulated along the original routes in $O(TD)$ work. Q/K use the shared deletion-and-repair construction described in [the algorithm](../ALGORITHM.md).
+V cannot change matching routes. Its credits and the ordinary gradients of the empty embedding and signed-payload scale are accumulated along the original routes in $O(TD)$ work. Q/K use the shared deletion-and-repair construction described in [the algorithm](causal-interval-credit.md).
 
 ## Why the second-order option needs an explicit model
 
@@ -84,7 +86,7 @@ Singleton corners are already available in complete mode. When numerical channel
 
 The exact cache checks every full query key; collisions trigger recomputation. For fixed inputs, local rule, and other seeds, turning it on or off preserves this engine's gradient outputs bitwise. It need not make every input faster. Proposal randomness is separate: disabling the cache does not disable the second-order proposer.
 
-Complete mode includes all mathematical credit terms, but binary64 grouping and FFT can round differently from a historical direct scalar reduction. Approximate mode additionally has sampling error. Neither complete algebraic equality nor an unbiased conditional estimator implies identical old float32 training trajectories. See [the reference contract](algorithm-reference.md) and [current measurements](subquadratic-results.md).
+Complete mode includes all mathematical credit terms, but binary64 grouping and FFT can round differently from a historical direct scalar reduction. Approximate mode additionally has sampling error. Neither complete algebraic equality nor an unbiased conditional estimator implies identical old float32 training trajectories. See [the reference contract](algorithm-reference.md) and [current measurements](causal-interval-results.md).
 
 The trust coefficients and active-row proposals depend on $g$. Consequently, two separate loss backwards followed by accumulation need not equal one backward on their combined loss. Combine losses first when that is the intended update. Positive rescaling of a fixed loss is supported; hard-credit double autograd is explicitly unsupported.
 

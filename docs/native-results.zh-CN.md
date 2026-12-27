@@ -1,8 +1,8 @@
 # 原生集成的历史证据
 
-[English](native-results.md) · [当前实测](subquadratic-results.zh-CN.md) · [当前训练接口](native-training.zh-CN.md)
+[English](native-results.md) · [当前实测](causal-interval-results.md) · [当前训练接口](native-training.zh-CN.md)
 
-仓库唯一反向引擎的当前测量在 [subquadratic-results.zh-CN.md](subquadratic-results.zh-CN.md)。下面的文件属于更早的集成实验，以各自记录的源码和二进制身份为准。它们的耗时、默认配置、算法和训练轨迹都是**历史证据**，不是当前实现的测量或使用说明。
+较新结果见[区间算法实测](causal-interval-results.md)和[联合训练](subset.md)。下面的文件属于更早的集成实验，以各自记录的源码和二进制身份为准。它们的耗时、默认配置、算法和训练轨迹都是**历史证据**，不是当前实现的测量或使用说明。
 
 | 保留的原始记录 | 历史范围 |
 |---|---|
@@ -15,4 +15,4 @@
 
 旧运行时、探针快照和可执行基准脚本不再作为备选后端保留。复现旧数字需要记录中的历史源码和环境；运行当前检出是一次新实验。保留原始记录，是为了不让好的训练或速度结果掩盖负例和出处。
 
-当前算法请读[主教程](../ALGORITHM.zh-CN.md)、[精确缓存约定](exact-randomized.zh-CN.md)和[近似教程](randomized-backward.zh-CN.md)。本次检出的运行方法见[当前基准说明](../benchmarks/README.md)与[测试说明](../tests/README.md)。
+当前算法请读[主教程](causal-interval-credit.md)、[精确缓存约定](exact-randomized.zh-CN.md)和[近似教程](randomized-backward.zh-CN.md)。本次检出的运行方法见[当前基准说明](../benchmarks/README.md)与[测试说明](../tests/README.md)。

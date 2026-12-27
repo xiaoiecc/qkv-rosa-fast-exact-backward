@@ -6,7 +6,7 @@
 
 The C++ engine changes the unit of work. It represents many counterfactual routes by intervals, arithmetic progressions, and a small set of winning matches, then sums their numerical contributions in batches. It also counts a complete set of possible contributors before deciding whether that set needs compression at all. For fixed bit width and numerical dimension, its worst-case bound is $\widetilde O(n^{5/3})$ time and $\widetilde O(n^{4/3})$ space. The tilde hides logarithmic factors.
 
-Those factors and the constants matter. A lower exponent does not promise a faster training step at a particular sequence length. This is the repository's single backward engine. Historical implementations appear only as measured baselines in the results, not as selectable backends.
+Those factors and the constants matter. A lower exponent does not promise a faster training step at a particular sequence length. This bound applies to the earlier structural construction. The [joint training update](docs/subset.md) has a different objective and cost.
 
 ## 1. The quantity being computed
 

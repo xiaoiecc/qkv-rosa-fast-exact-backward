@@ -1,6 +1,6 @@
 # Correctness gates
 
-Run the sole production engine against independent mathematical definitions:
+From the repository root, run the layers and native routines against independent mathematical definitions.
 
 ```bash
 python tests/run.py
@@ -17,6 +17,11 @@ sufficient. The optional CUDA transfer check is skipped when CUDA is absent.
 
 | Test | Independent check |
 |---|---|
+| `test_public_api` | Public import identity, QKV and ordinary parameter updates |
+| `test_subset` | Explicit nonempty subsets and suffixes, boundary probabilities, scaling and optimizer state |
+| `test_report` | Binomial coverage for paired median intervals |
+| `test_path_integral`, `test_projection_path` | Integrated and hard readouts along affine updates |
+| `test_witness`, `test_shift`, `test_rank`, `test_perturbation` | Comparison rules used in the training studies |
 | `test_core` | All-bit finite credits against literal hard rerouting, exhaustive short binary strings, floating cases and bit 63 |
 | `test_curvature` | A supplied diagonal row cost on Q/K, with the native linear V convention; direct edited-output loss differences |
 | `test_subquadratic_engine` | Literal native training gradients, selected joint corners, every bit width 1–64, long structured inputs, exact-cache bitwise parity, approximate coverage and estimator means |
@@ -70,6 +75,6 @@ constant-output invariance and exact restoration of selected joint corners.
 These are implementation contracts, not a promise that every noisy gradient
 lowers a model's loss.
 
-There is one production engine. Obsolete optimized implementations and their
-private-kernel tests are removed. Earlier comparison JSON files are retained as
-historical measurements; they are never loaded as executable test backends.
+For a separate installation check, run `python -m pip install .` and execute
+[quickstart.py](../examples/quickstart.py) from outside the checkout. This
+also verifies that the wheel includes the native sources and headers.

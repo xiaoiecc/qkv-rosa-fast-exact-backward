@@ -3,7 +3,7 @@
 ``credits_numpy`` returns float64 credits and work counters. The five-result
 ``exact_stream_bit_credits`` interface preserves a PyTorch gradient's dtype.
 The shared C++17 core also supplies the layer's causal forward matcher.
-See ALGORITHM.md for the derivation and the limits of floating-point exactness.
+See docs/causal-interval-credit.md for the derivation and the limits of floating-point exactness.
 """
 from __future__ import annotations
 
@@ -11,6 +11,7 @@ import ctypes
 import hashlib
 import operator
 import os
+import platform
 from pathlib import Path
 import shlex
 import shutil
@@ -56,14 +57,17 @@ def build(verbose: bool = False) -> Path:
     flags = (["/nologo", "/O2", "/DNDEBUG", "/std:c++17", "/EHsc", "/fp:strict", "/LD"]
              if is_msvc else
              ["-O3", "-DNDEBUG", "-std=c++17", "-fPIC", "-shared", "-ffp-contract=off",
-              "-pthread", "-fvisibility=hidden"])
+              "-pthread", "-fvisibility=hidden"] + (["-static"] if os.name == "nt" else []))
     digest = hashlib.sha256()
-    digest.update(repr((command, flags, sys.platform)).encode())
+    digest.update(repr((command, flags, sys.platform, platform.machine(), ctypes.sizeof(ctypes.c_void_p))).encode())
     for path in sorted(SOURCE.rglob("*.h")) + [SOURCE / "unified_core.cpp"]:
         digest.update(path.relative_to(SOURCE).as_posix().encode())
         digest.update(path.read_bytes())
     suffix = ".dll" if os.name == "nt" else (".dylib" if sys.platform == "darwin" else ".so")
-    cache = HERE / "build" / "exact"
+    # An installed wheel may live on a read-only filesystem.
+    root = os.environ.get("LOCALAPPDATA" if os.name == "nt" else "XDG_CACHE_HOME")
+    default = (Path(root) if root else Path.home() / ".cache") / "qkv-rosa"
+    cache = Path(os.environ.get("ROSA_CACHE_DIR") or default).expanduser().resolve()
     cache.mkdir(parents=True, exist_ok=True)
     output = cache / ("rosa_exact_" + digest.hexdigest()[:16] + suffix)
     if output.exists():

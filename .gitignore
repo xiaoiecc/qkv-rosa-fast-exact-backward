@@ -24,3 +24,5 @@ build.ninja
 /build/
 tests/build/
 benchmarks/build/
+
+/dist/

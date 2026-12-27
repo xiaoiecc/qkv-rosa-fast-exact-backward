@@ -1,8 +1,8 @@
 # Approximate backward: keep a useful exact control, estimate the remainder
 
-[中文](randomized-backward.zh-CN.md) · [Complete algorithm](../ALGORITHM.md) · [Exact cache](exact-randomized.md) · [Training API](native-training.md) · [Current results](subquadratic-results.md)
+[中文](randomized-backward.zh-CN.md) · [Complete algorithm](causal-interval-credit.md) · [Exact cache](exact-randomized.md) · [Training API](native-training.md) · [Current results](causal-interval-results.md)
 
-The complete subquadratic engine has exact routes and includes every mathematical credit term. Its verified cache only saves repeated queries. `backward_mode="approximate"` makes a separate, explicit tradeoff: compute fewer numerical contributions while targeting the same chosen local credit. It does not change the hard forward or sample a few candidates before choosing a route.
+The complete interval engine has exact routes and includes every mathematical credit term. Its verified cache only saves repeated queries. `backward_mode="approximate"` makes a separate, explicit tradeoff: compute fewer numerical contributions while targeting the same chosen local credit. It does not change the hard forward or sample a few candidates before choosing a route.
 
 ## 1. Two estimators, selected by the numerical-channel budget
 
@@ -121,9 +121,9 @@ An estimate may have strongly correlated errors across coordinates. Conditional 
 
 The hard forward remains complete. V and embedding gradients are evaluated along the original routes. Selected joint blocks use complete local corner costs; approximate singleton corners are restored by internal forward replays when needed. The outer network and loss are not replayed.
 
-Numerical batching and FFT are already part of the complete subquadratic engine. Their rounding error is distinct from row/channel sampling error; FFT is not restricted to approximate mode. Full mathematical credit evaluation does not promise a historical binary64 reduction order, and a fixed-budget unbiased estimator does not promise an unchanged Adam update or training trajectory.
+Numerical batching and FFT are already part of the complete interval engine. Their rounding error is distinct from row/channel sampling error; FFT is not restricted to approximate mode. Full mathematical credit evaluation does not promise a historical binary64 reduction order, and a fixed-budget unbiased estimator does not promise an unchanged Adam update or training trajectory.
 
-Measure Q and K errors separately. Also measure mapped logit gradients, shared-parameter/input gradients, training loss, validation loss, full step time, and memory. A large correct component can hide an inaccurate small component in a combined relative norm. Work budgets are not accuracy tolerances. Current observations, including slowdowns and difficult cancellation cases, belong in [the results](subquadratic-results.md).
+Measure Q and K errors separately. Also measure mapped logit gradients, shared-parameter/input gradients, training loss, validation loss, full step time, and memory. A large correct component can hide an inaccurate small component in a combined relative norm. Work budgets are not accuracy tolerances. Current observations, including slowdowns and difficult cancellation cases, belong in [the results](causal-interval-results.md).
 
 ## 8. Ordinary model usage
 
